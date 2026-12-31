@@ -1,0 +1,47 @@
+---
+import '../styles/global.css';
+interface Props { title: string; description: string; noindex?: boolean; lang?: string; locale?: string }
+const { title, description, noindex, lang = 'en', locale = 'en_US' } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const url = new URL(Astro.url.pathname, Astro.site);
+const image = new URL(`${base}art/social-${lang === 'en' ? 'en' : 'pt'}.png`, Astro.site);
+const at = (p: string) => new URL(`${base}${p}`, Astro.site).href;
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0b0f0d" />
+    {noindex && <meta name="robots" content="noindex" />}
+    {!noindex && <><link rel="canonical" href={url} /><link rel="alternate" hreflang="en" href={at('')} /><link rel="alternate" hreflang="pt-BR" href={at('pt-br/')} /><link rel="alternate" hreflang="x-default" href={at('')} /></>}
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:locale" content={locale} />
+    {!noindex && <meta property="og:locale:alternate" content={locale === 'en_US' ? 'pt_BR' : 'en_US'} />}
+    <meta property="og:type" content="website" />
+    {!noindex && <meta property="og:url" content={url} />}
+    <meta property="og:image" content={image} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+    <link rel="preload" href={`${base}fonts/format-1452.woff2`} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={`${base}fonts/b612-latin-400-normal.woff2`} as="font" type="font/woff2" crossorigin />
+    <slot name="head" />
+    {lang === 'en' && !noindex && <script is:inline define:vars={{ to: `${base}pt-br/` }}>
+      /* First visit with a browser in Portuguese, or an earlier choice of it. A click on EN always wins. */
+      (function () { var l; try { l = localStorage.getItem('lang'); } catch (e) {}
+        if (!l && document.referrer.indexOf(location.origin + to) !== 0 && /^pt/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '')) l = 'pt-BR';
+        if (l === 'pt-BR') location.replace(to + location.search + location.hash); })();
+    </script>}
+    <script is:inline>
+      document.documentElement.classList.add('js');
+      /* If the page's script does not arrive, show the page made for no script. */
+      addEventListener('error', function (e) { var i; if (e.target.type !== 'module') return; document.documentElement.classList.remove('js'); i = document.querySelector('.poster'); if (i) { i.src = i.dataset.wide; i.hidden = false; } }, true);
+      (function () { var s; try { s = localStorage.getItem('motion'); } catch (e) {}
+        document.documentElement.dataset.motion = s || (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'full'); })();
+    </script>
+  </head>
+  <body><slot /></body>
+</html>

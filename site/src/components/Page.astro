@@ -1,0 +1,69 @@
+---
+import Base from '../layouts/Base.astro';
+import type { Words } from '../i18n/en';
+import Hero from './Hero.astro';
+import Crew from './Crew.astro';
+import Mission from './Mission.astro';
+import Gate from './Gate.astro';
+import CommandCenter from './CommandCenter.astro';
+import Room from './Room.astro';
+import Record from './Record.astro';
+import Install from './Install.astro';
+interface Props { t: Words }
+const { t } = Astro.props; const base = import.meta.env.BASE_URL;
+const words = { ...t.js, roles: t.crew.roles, state: t.crew.state };
+---
+<Base title={t.title} description={t.description} lang={t.lang} locale={t.locale}>
+  <a class="skip" href="#main">{t.skip}</a>
+  <header class="top" data-top data-ground="panel">
+    <a class="mark" href="#top" aria-label={t.home}>DEVTEAM ENGINE</a>
+    <nav aria-label={t.main}>
+      {t.nav.map(([n, h]) => <a href={`#${h}`}>{n}</a>)}
+      <div class="lang" role="group" aria-label={t.language}>
+        {[['en', 'EN', 'English', ''], ['pt-BR', 'PT', 'Português', 'pt-br/']].map(([l, s, n, p]) => <a href={`${base}${p}`} hreflang={l} lang={l} data-lang={l} aria-label={`${s}, ${n}`} aria-current={l === t.lang ? 'true' : undefined}>{s}</a>)}
+      </div>
+      <button class="menu" popovertarget="menu">{t.menu}</button>
+    </nav>
+  </header>
+  <div class="sheet" id="menu" data-lenis-prevent popover role="dialog" aria-label={t.menu}><button class="plain" popovertarget="menu" popovertargetaction="hide" autofocus>{t.close}</button>{t.nav.map(([n, h]) => <a href={`#${h}`}>{n}</a>)}</div>
+  <main id="main" tabindex="-1">
+    <Hero t={t} /><Crew t={t} /><Mission t={t} /><Gate t={t} /><CommandCenter t={t} /><Room t={t} /><Record t={t} /><Install t={t} />
+  </main>
+  <footer data-ground="slate">
+    <div class="grid">
+      <p class="close">{t.footer.close}</p>
+      <p set:html={t.footer.about} />
+      <div><p>{t.footer.art}</p></div>
+      <button class="plain" data-motion-toggle>{t.pause}</button>
+    </div>
+  </footer>
+  <script type="application/json" id="words" set:html={JSON.stringify(words)} />
+  <script is:inline>
+    /* Coming from the other language: the same place in the same section. */
+    (function () { var a; try { a = JSON.parse(sessionStorage.getItem('at')); sessionStorage.removeItem('at'); } catch (e) {}
+      var s = a && document.querySelector(a.q), y; if (!s) return; history.scrollRestoration = 'manual';
+      function put() { var r = s.getBoundingClientRect(); scrollTo({ top: r.top + scrollY + r.height * a.f, behavior: 'instant' }); y = scrollY; }
+      addEventListener('load', function () { setTimeout(function () { history.scrollRestoration = 'auto'; }, 400); });
+      put(); document.fonts.ready.then(function () { if (Math.abs(scrollY - y) < 3) put(); }); })();
+  </script>
+</Base>
+<script>import '../scripts/main';</script>
+<style>
+  .top { position: fixed; inset: 0 0 auto; z-index: 20; height: var(--head-h); display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .55rem var(--margin) 0; background: var(--ground, var(--panel)); color: var(--fg, var(--ink)); transition: background-color .35s, color .35s; }
+  .mark { font: 400 1.35rem/1 var(--display); text-decoration: none; white-space: nowrap; padding-block: .75rem; letter-spacing: .045em; word-spacing: .06em; }
+  nav { display: flex; gap: clamp(.75rem, 1.6vw, 1.6rem); align-items: baseline; } nav a, .menu { text-decoration: none; padding-block: .75rem; white-space: nowrap; }
+  .lang { display: flex; margin-left: clamp(0rem, 1vw, 1rem); } .lang > * { padding: .75rem .35rem; } .lang [aria-current] { font-weight: 700; text-decoration: none; } .lang > :first-child { border: 0; }
+  .menu { display: none; background: none; border: 0; cursor: pointer; min-height: 2.75rem; }
+  .sheet { border: 0; margin: 0; padding: calc(var(--head-h) + 1rem) var(--margin) 2rem; width: 100%; height: 100dvh; max-width: none; max-height: none; background: var(--slate); color: var(--enamel); overflow-y: auto; }
+  .sheet a { display: block; font: 400 clamp(2.4rem, 11.5vw, 3.4rem)/1.12 var(--display); letter-spacing: -.02em; text-decoration: none; padding-block: .18em; } .sheet .plain { position: absolute; right: var(--margin); top: .55rem; }
+  nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
+  main:focus { outline: none; }
+  footer { padding-block: var(--xl) 2rem; } footer .grid { row-gap: 2rem; }
+  .close { font: 400 var(--poster)/.86 var(--display); letter-spacing: -.035em; max-width: none; margin-bottom: clamp(1rem, 4vw, 4rem); }
+  footer .plain { justify-self: start; padding-inline: 0; text-decoration: underline; text-underline-offset: .22em; }
+  :global(html:not(.js)) footer .plain { display: none; }
+  @media (width < 23rem) { .mark { font-size: 1.15rem; } .top { gap: .5rem; } nav { gap: .4rem; } }
+  :global(html:not(.js)) .menu { display: none !important; }
+  @media (width < 64rem) { :global(html:not(.js)) .top { position: static; height: auto; flex-wrap: wrap; } :global(html:not(.js)) nav { flex-wrap: wrap; } :global(html.js) nav > a { display: none; } .menu { display: block; } }
+  @media (width >= 64rem) { footer .grid > :nth-child(2) { grid-column: 1 / span 5; } footer .grid > :nth-child(3) { grid-column: 7 / -1; } }
+</style>

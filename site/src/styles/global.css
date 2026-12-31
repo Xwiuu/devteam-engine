@@ -1,0 +1,69 @@
+@font-face { font-family: "Format 1452"; src: url(/fonts/format-1452.woff2) format("woff2"); font-display: swap; ascent-override: 84%; descent-override: 24%; line-gap-override: 0%; }
+@font-face { font-family: "B612"; src: url(/fonts/b612-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "B612"; src: url(/fonts/b612-latin-700-normal.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "DTE Terminal"; src: url(/fonts/dte-terminal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Format fallback"; src: local("Arial Narrow"), local("Liberation Sans Narrow"), local("Arial"); size-adjust: 96%; ascent-override: 84%; descent-override: 24%; line-gap-override: 0%; }
+
+:root {
+  --slate: #0b0f0d; --slate-2: #171d19; --panel: #a9bfae; --panel-2: #98b09e; --enamel: #eef2ea; --ink: #0e1310;
+  --refuse: #c6311b; --refuse-lit: #ee6a50;
+  --display: "Format 1452", "Format fallback", sans-serif; --text: "B612", Verdana, sans-serif; --term: "DTE Terminal", ui-monospace, monospace;
+  --margin: clamp(1.25rem, .79rem + 1.9vw, 2.5rem); --gutter: clamp(.75rem, .56rem + .76vw, 1.25rem);
+  --xl: clamp(5rem, 3rem + 8vw, 10rem);
+  --poster: clamp(3.4rem, .9rem + 10.6vw, 11rem); --head: clamp(2.4rem, 1.3rem + 4.4vw, 5.5rem); --lead: clamp(1.15rem, 1rem + .6vw, 1.5rem);
+  --ease: cubic-bezier(.16, 1, .3, 1); --head-h: 4rem;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--slate); -webkit-text-size-adjust: 100%; scroll-padding-top: var(--head-h); }
+body { margin: 0; background: var(--ground); color: var(--fg); font: 400 1rem/1.62 var(--text); --ground: var(--slate); --fg: var(--enamel); --dim: #a3b0a6; overflow-x: clip; }
+h1, h2, h3, p, ul, ol, dl, dd, figure, pre, table { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1, h2, h3 { font-family: var(--display); font-weight: 400; letter-spacing: -.018em; font-synthesis: none; }
+h2 { font-size: var(--head); line-height: .98; max-width: 17ch; text-wrap: balance; }
+h2:lang(pt-BR) { max-width: 20ch; } .lead { text-wrap: pretty; }
+h3 { text-wrap: balance; font-size: clamp(1.6rem, 1.3rem + 1.1vw, 2.3rem); line-height: 1.05; }
+p { max-width: 62ch; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .22em; text-decoration-thickness: 1px; }
+button, input { font: inherit; color: inherit; }
+img { display: block; max-width: 100%; }
+code { font-family: var(--term); }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+::selection { background: var(--fg); color: var(--ground); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: fixed; left: 1rem; top: -5rem; z-index: 30; background: var(--enamel); color: var(--ink); padding: .8rem 1.1rem; }
+.skip:focus { top: .5rem; }
+
+[data-ground] { background: var(--ground); color: var(--fg); }
+[data-ground="slate"] { --ground: var(--slate); --fg: var(--enamel); --dim: #a3b0a6; --line: #38433c; --bad: var(--refuse-lit); }
+[data-ground="panel"] { --ground: var(--panel); --fg: var(--ink); --dim: #2f3c34; --line: #7e9585; --bad: #8a1d0c; }
+[data-ground="enamel"] { --ground: var(--enamel); --fg: var(--ink); --dim: #49544c; --line: #bcc6bd; --bad: var(--refuse); }
+
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); padding-inline: var(--margin); }
+.grid > * { grid-column: 1 / -1; }
+section { padding-block: var(--xl); position: relative; }
+.lead { font-size: var(--lead); line-height: 1.5; }
+.dim { color: var(--dim); }
+
+/* Controls are the black handles of a bench board: a plate, and a label that moves inside it. */
+.plate { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: .7rem 1.25rem; border: 0; border-radius: 3px; background: var(--fg); color: var(--ground); text-decoration: none; cursor: pointer; font-weight: 700; transition: background-color .2s, color .2s, opacity .2s; touch-action: manipulation; }
+.plate > span { display: inline-block; will-change: transform; }
+.plate:active { opacity: .8; }
+.plate[disabled] { background: transparent; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); cursor: not-allowed; }
+.plain { background: none; border: 0; padding: .75rem .25rem; min-height: 2.75rem; cursor: pointer; }
+@media (hover: hover) { .plate:not([disabled]):hover { background: color-mix(in oklab, var(--fg) 78%, var(--ground)); } a:not(.plate):hover, .plain:hover { color: var(--dim); } }
+
+canvas { user-select: none; -webkit-user-select: none; }
+/* The next chapter arrives cell by cell, over the end of the last one. */
+.wipe { position: absolute; left: 0; bottom: 100%; width: 100%; height: clamp(5rem, 9vw, 9rem); pointer-events: none; z-index: 2; margin-bottom: -1px; }
+@view-transition { navigation: auto; }
+::view-transition-group(root) { animation-duration: .4s; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+/* A grid keeps the negative margins of the masks from collapsing, so splitting a heading does not move it. */
+h2:has(> .line-mask) { display: grid; align-content: start; }
+.line-mask { padding-block: .14em; margin-block: -.14em; }
+@media (width < 48rem) { h2 { max-width: 16ch; } h2:lang(pt-BR) { max-width: 19ch; } }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) * { transition-duration: 0s !important; animation: none !important; } }
+[data-motion="reduce"] *, [data-motion="reduce"] *::before { transition-duration: 0s !important; animation: none !important; }
+[data-motion="reduce"]::view-transition-group(*), [data-motion="reduce"]::view-transition-old(*), [data-motion="reduce"]::view-transition-new(*) { animation: none !important; }
+@media (forced-colors: active) { [data-ground] { --ground: Canvas !important; --fg: CanvasText !important; --dim: CanvasText !important; --line: CanvasText !important; } }

@@ -1,0 +1,58 @@
+---
+import fs from 'node:fs';
+import type { Words } from '../i18n/en';
+import { rowHtml, frameRows, type Recording } from '../scripts/terminal';
+const load = (n: string): Recording => JSON.parse(fs.readFileSync(`public/data/tui-${n}.json`, 'utf8'));
+const kinds = [['wide', load('wide')], ['narrow', load('narrow')]] as const;
+const screens = Object.entries(kinds[0][1].screens);
+interface Props { t: Words }
+const { t } = Astro.props; const c = t.cc;
+const START = 28; // four developers at work, for the next eight seconds
+---
+<section id="command-center" class="cc" data-ground="slate" aria-labelledby="cc-title">
+  <div class="grid">
+    <h2 id="cc-title">{c.h}</h2>
+    <p class="lead">{c.lead}</p>
+  </div>
+  <div class="grid">
+    <div class="player" data-player>
+      <div class="tabs" role="group" aria-label={c.screens}>
+        {screens.map(([k, s]) => <button data-screen={k} class:list={{ wideonly: !kinds[1][1].screens[k] }} aria-pressed={k === '1' ? 'true' : 'false'}><kbd>{k}</kbd> {c.tabs[s.title] ?? s.title}</button>)}
+      </div>
+      {kinds.map(([n, r]) => (
+        <div class={`screen ${n}`} data-term={n} role="img" aria-label={c.art}>
+          <pre style={`--cols:${r.cols};--lines:${r.lines}`} set:html={frameRows(r, '1', START).map((i) => `<span>${rowHtml(r, i)}</span>`).join('')} />
+        </div>
+      ))}
+      <div class="bar">
+        <button class="plain" data-play>{t.js.play}</button>
+        <label><span class="sr">{c.seek}</span><input type="range" min="0" max="123" value={START} step="1" data-seek /></label>
+        <span data-phase>{t.js.phases[2]}</span>
+      </div>
+      <p class="dim note" set:html={c.note} />
+    </div>
+  </div>
+</section>
+<style>
+  .cc { padding-bottom: clamp(3rem, 6vw, 6rem); }
+  h2 { max-width: 14ch; } .lead { margin-block: 1.5rem clamp(2rem, 5vw, 4rem); }
+  .tabs { display: flex; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 0; min-height: 3rem; padding: .5rem 1.1rem .5rem 0; color: var(--dim); cursor: pointer; white-space: nowrap; }
+  .tabs kbd { font: inherit; display: inline-block; min-width: 1.6em; text-align: center; border: 1px solid var(--line); margin-right: .3em; }
+  .tabs button:focus-visible { outline-offset: -3px; }
+  @media (forced-colors: active) { .tabs [aria-pressed="true"] { text-decoration: underline; text-underline-offset: .3em; } }
+  .tabs [aria-pressed="true"] { color: var(--fg); } .tabs [aria-pressed="true"] kbd { background: var(--fg); color: var(--ground); border-color: var(--fg); }
+  .screen { container-type: inline-size; background: #000; overflow: clip; }
+  /* DTE Terminal is .6 em wide, so the grid fills its box whatever the width. */
+  pre { font: 400 calc(100cqw / (var(--cols) * .6))/1.2 var(--term); color: #d8ded7; height: calc(var(--lines) * 1.2em); overflow: hidden; }
+  pre :global(span) { white-space: pre; } pre > :global(span) { display: block; height: 1.2em; }
+  .wide { display: none; }
+  .bar { display: grid; grid-template-columns: auto 1fr auto; gap: 1.25rem; align-items: center; border-bottom: 1px solid var(--line); }
+  .bar .plain { min-width: 5.5em; text-align: left; font-weight: 700; } .bar span[data-phase] { min-width: 7em; text-align: right; }
+  .bar label { display: block; } input { width: 100%; accent-color: var(--fg); height: 2.75rem; display: block; cursor: pointer; }
+  .note { margin-top: 1rem; }
+  html:not(.js) .tabs, html:not(.js) .bar { display: none; }
+  @media (width < 48rem) { .wideonly { display: none; } }
+  @media (width >= 48rem) { .wide { display: block; } .narrow { display: none; } }
+  @media (width >= 64rem) { h2 { grid-column: 1 / span 8; } .lead { grid-column: 9 / -1; align-self: end; margin-bottom: 0; } .player { margin-top: 4rem; } }
+</style>

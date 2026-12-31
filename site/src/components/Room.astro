@@ -1,0 +1,32 @@
+---
+import type { Words } from '../i18n/en';
+interface Props { t: Words }
+const { t } = Astro.props; const b = t.sandbox;
+---
+<section id="sandbox" class="room" data-ground="panel" aria-labelledby="room-title">
+  <figure class="rooms"><canvas data-glass role="img" aria-label={b.art}></canvas><figcaption><button class="plain" data-knock>{b.knock}</button><strong>{t.sim}</strong></figcaption></figure>
+  <div class="grid">
+    <h2 id="room-title">{b.h}</h2>
+    <p class="lead">{b.lead}</p>
+    <table>
+      <caption class="sr">{b.caption}</caption>
+      <thead><tr><th scope="col">{b.q}</th><th scope="col"><span class="sr">{b.a}</span></th><th scope="col"><span class="sr">{b.how}</span></th></tr></thead>
+      <tbody>{b.rows.map(([a, yes, c]) => <tr><th scope="row">{a}</th><td class="ans" data-a={yes}>{yes === 'yes' ? b.yes : b.no}</td><td>{c}</td></tr>)}</tbody>
+    </table>
+    <p class="limits" set:html={b.limits} />
+  </div>
+</section>
+<style>
+  .room { padding-top: clamp(3.5rem, 7vw, 7rem); }
+  .rooms { margin-top: clamp(2rem, 4vw, 4rem); } .rooms canvas { display: block; width: 100%; height: clamp(26rem, 52svh, 34rem); touch-action: pan-y; }
+  figcaption { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem var(--margin) 0; } .plain { padding-inline: 0; text-decoration: underline; text-underline-offset: .22em; } figcaption { align-items: center; } :global([data-motion="reduce"]) .plain { display: none; } :global(html:not(.js)) .rooms { display: none; }
+  h2 { margin-top: clamp(2.5rem, 6vw, 5rem); } .lead { margin-block: 1.5rem 2.5rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: baseline; padding: 1rem 1rem 1rem 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+  tbody th { font: 400 clamp(1.4rem, 1rem + 1.7vw, 2.6rem)/1.05 var(--display); letter-spacing: -.015em; }
+  .ans { font: 400 clamp(1.4rem, 1rem + 1.7vw, 2.6rem)/1.05 var(--display); } .ans[data-a="no"] { color: var(--bad); }
+  thead th { color: var(--dim); padding-top: 0; }
+  .limits { margin-top: 2rem; color: var(--dim); }
+  @media (width < 48rem) { thead th:not(:first-child) { display: none; } table, thead, thead tr, thead th:first-child, tbody { display: block; } tbody tr { display: grid; grid-template-columns: 1fr auto; border-bottom: 1px solid var(--line); padding-block: .9rem; } tbody th, tbody td { border: 0; padding: 0; } tbody td:last-child { grid-column: 1 / -1; color: var(--dim); margin-top: .3rem; } }
+  @media (width >= 64rem) { h2 { grid-column: 1 / span 7; } .lead { grid-column: 9 / -1; align-self: end; } table { grid-column: 1 / -1; margin-top: 2rem; } .limits { grid-column: 1 / span 7; } }
+</style>

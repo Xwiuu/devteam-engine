@@ -1,0 +1,57 @@
+---
+import type { Words } from '../i18n/en';
+interface Props { t: Words }
+const { t } = Astro.props; const h = t.hero, base = import.meta.env.BASE_URL;
+const line = (s: string) => s.replace(/\*(.+?)\*/, '<span class="loose">$1</span>');
+---
+<section class="hero" data-ground="panel" data-hero aria-labelledby="hero-title">
+  <div class="grid top-row"><h1 id="hero-title">{h.h.map((l, i) => <Fragment>{i > 0 && ' '}<span class="l"><span set:html={line(l)} /></span></Fragment>)}</h1>
+    <div class="pitch">
+      <p class="lead">{h.lead}</p>
+      <div class="act">
+        <a class="plate" data-magnetic href="#install"><span>{h.install}</span></a>
+        <a class="plain" href="#gate">{h.gate}</a>
+      </div>
+      <p class="status" set:html={h.status} />
+    </div>
+  </div>
+  <figure class="loom" data-loom role="img" aria-label={h.art}>
+    <img class="poster" data-wide={`${base}art/loom-wide.webp`} data-tall={`${base}art/loom-tall.webp`} alt="" hidden />
+    <noscript><img src={`${base}art/loom-wide.webp`} alt="" /></noscript>
+    <canvas aria-hidden="true"></canvas>
+  </figure>
+  <div class="grid">
+    <ol class="key">{h.key.map((k) => <li>{k}</li>)}</ol>
+    <p class="hint dim"><span class="fine">{h.play}</span><span class="touch">{h.playTouch}</span></p><button class="plain pause" data-motion-toggle>{t.pause}</button>
+  </div>
+</section>
+<style>
+  .hero { padding: calc(var(--head-h) + clamp(1rem, 3vh, 2.5rem)) 0 clamp(8rem, 13vw, 12rem); display: flex; flex-direction: column; overflow: clip; }
+  .top-row { position: relative; z-index: 1; pointer-events: none; } .pitch > *, h1 :global(.loose) { pointer-events: auto; }
+  h1 { font-size: var(--poster); line-height: .86; letter-spacing: -.035em; margin-left: -.03em; }
+  h1:lang(pt-BR) { font-size: calc(var(--poster) * .93); }
+  .l { display: block; } .l > span { display: inline-block; }
+  h1 :global(.loose) { display: inline-block; transform-origin: 4% 30%; will-change: transform; }
+  .pitch { margin-top: 1.5rem; display: grid; gap: 1.1rem; } .pitch .lead { font-size: 1.0625rem; line-height: 1.5; text-wrap: pretty; } .status { font-size: 1rem; line-height: 1.5; text-wrap: balance; }
+  .act { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: center; } .act .plain { padding-inline: 0; }
+  .loom { position: relative; height: clamp(15rem, 38svh, 24rem); margin-top: .5rem; touch-action: pan-y; }
+  .loom :global(img) { display: block; width: 100%; height: 100%; object-fit: cover; } .loom img[hidden] { display: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  .is-live canvas { opacity: 1; } .is-live .poster { visibility: hidden; }
+  .key { display: none; }
+  .hint { margin-top: 1rem; } .pause { padding-inline: 0; justify-self: start; text-align: left; text-decoration: underline; text-underline-offset: .22em; } :global(html:not(.js)) .pause { display: none; }
+  .fine { display: none; } :global(html:not(.js)) .hint, :global([data-motion="reduce"]) .hint > span { display: none !important; }
+  @media (hover: hover) and (pointer: fine) { .fine { display: inline; } .touch { display: none; } }
+  @media (width < 22rem) { h1 { font-size: 2.95rem; } }
+  @media (width >= 48rem) {
+    h1 { font-size: min(15rem, (100vw - 2 * var(--margin)) * .106, 21svh); } h1:lang(pt-BR) { font-size: min(13.4rem, (100vw - 2 * var(--margin)) * .0945, 19.5svh); } .l:not(:last-child) { display: inline-block; vertical-align: top; }
+    .pitch { grid-column: 1 / span 8; } .loom { height: clamp(24rem, 52svh, 44rem); }
+    .key { display: grid; grid-template-columns: 26fr 34fr 22fr 18fr; margin-bottom: 1rem; }
+    .key li { padding: .6rem 1.5rem 0 0; border-top: 1px solid var(--line); }
+    .hint { grid-column: span 8; margin: 0; padding-block: .6rem; } .pause { grid-column: 9 / -1; }
+  }
+  @media (width >= 64rem) {
+    h1 { grid-row: 1; } .pitch { grid-column: 9 / -1; grid-row: 1; align-self: start; margin: min(10.2vw, 16.6svh) 0 0; }
+    .loom { height: clamp(22rem, 55svh, 42rem); margin-top: 0; }
+  }
+</style>

@@ -1,0 +1,7 @@
+---
+/** A crew member as static cells, for the page without script. */
+import { sprite, svgPath, type Role, type State } from '../scripts/sprites';
+interface Props { role: Role; state: State; frame?: number }
+const { role, state, frame = 17 } = Astro.props; const b = sprite(role, state, frame);
+---
+<svg viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><path fill="var(--fg)" d={svgPath(b, 1)} /><path fill="var(--bad)" d={svgPath(b, 2)} /></svg>

@@ -1,0 +1,52 @@
+---
+import type { Words } from '../i18n/en';
+import { ROLES } from '../scripts/sprites';
+import Still from './Still.astro';
+interface Props { t: Words }
+const { t } = Astro.props; const r = t.record;
+---
+<section id="record" data-ground="enamel" aria-labelledby="record-title">
+  <div class="grid">
+    <h2 id="record-title">{r.h}</h2>
+    <p class="lead">{r.lead}</p>
+    <div class="scroll" tabindex="0" role="region" aria-label={r.region}>
+      <table>
+        <thead><tr>{r.cols.map((c) => <th scope="col">{c}</th>)}</tr></thead>
+        <tbody>{r.runs.map((x) => <tr><th scope="row">{x[0]}</th><td data-l={r.cols[1]}>{x[1]}</td><td data-l={r.cols[2]}>{x[2]}</td><td>{x[3]}</td></tr>)}</tbody>
+      </table>
+    </div>
+    <p class="before">{r.before}</p>
+    <div class="versus">
+      <h3>{r.vsH}</h3>
+      <p>{r.vs}</p>
+    </div>
+  </div>
+</section>
+<section class="open" data-part="record" data-ground="slate" aria-labelledby="open-title">
+  <canvas class="sleep" data-asleep role="img" aria-label={r.art}></canvas><div class="grid still">{ROLES.map((x) => <Still role={x} state="idle" />)}</div>
+  <div class="grid">
+    <h2 id="open-title">{r.openH}</h2>
+    <div><ul>{r.open.map((o) => <li>{o}</li>)}</ul><p class="dim">{r.limit}</p></div>
+  </div>
+</section>
+<style>
+  .lead { margin-block: 1.5rem 3rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: baseline; padding: 1.4rem 1.5rem 1.4rem 0; border-bottom: 1px solid var(--line); }
+  thead th { font-weight: 400; color: var(--dim); padding-top: 0; }
+  tbody th { font: 700 1.125rem/1.3 var(--text); white-space: nowrap; }
+  tbody td:nth-of-type(-n+2) { font: 400 clamp(1.5rem, 1rem + 1.6vw, 2.5rem)/1.05 var(--display); letter-spacing: -.015em; white-space: nowrap; }
+.before { margin-top: 1.5rem; }
+  .versus { margin-top: clamp(3rem, 6vw, 5rem); display: grid; gap: 1rem; }
+  .open { padding-top: 0; } .sleep { display: block; width: 100%; height: clamp(18rem, 19vw, 22rem); } .still { display: none; } :global(html:not(.js)) .sleep { display: none; } :global(html:not(.js)) .still { display: flex; flex-wrap: wrap; gap: 1rem; padding-top: 3rem; }
+  .open h2 { margin-top: clamp(2.5rem, 6vw, 5rem); max-width: 11ch; }
+  .open ul { margin-top: 2rem; } .open .dim { margin-top: 1.5rem; } .open li { border-top: 1px solid var(--line); padding: 1.1rem 0; font-size: var(--lead); line-height: 1.4; }
+  @media (width < 48rem) {
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } tbody tr { display: grid; gap: .6rem; padding-block: 1.5rem; border-bottom: 1px solid var(--line); } tbody th, tbody td { border: 0; padding: 0; }
+    tbody th { font-size: 1.4rem; } td[data-l]::before { content: attr(data-l); font: 400 1rem/1.4 var(--text); letter-spacing: 0; color: var(--dim); display: block; }
+  }
+  @media (width >= 64rem) { #record h2 { grid-column: 1 / span 8; } #record .lead { grid-column: 9 / -1; align-self: end; } .scroll { margin-top: 2rem; }
+    .before { grid-column: 6 / -1; }
+    .versus { grid-column: 1 / -1; grid-template-columns: subgrid; } .versus h3 { grid-column: 1 / span 5; } .versus p { grid-column: 6 / -1; font-size: var(--lead); }
+    .open h2 { grid-column: 1 / span 5; } .open .grid > div { grid-column: 6 / -1; margin-top: clamp(2.5rem, 6vw, 5rem); } .open ul { margin-top: 0; } }
+</style>

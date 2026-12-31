@@ -1,0 +1,61 @@
+---
+import type { Words } from '../i18n/en';
+interface Props { t: Words }
+const { t } = Astro.props; const g = t.gate;
+---
+<section id="gate" class="gate" data-ground="slate" data-gate data-state="idle" aria-labelledby="gate-title">
+  <canvas class="wipe" data-wipe aria-hidden="true"></canvas>
+  <div class="grid">
+    <header>
+      <h2 id="gate-title">{g.h}</h2>
+      <p>{g.p}</p>
+      <p class="sim" set:html={g.sim} />
+    </header>
+    <div class="verdict" aria-hidden="true"><span class="no"><span>NO-</span></span><span class="go">GO</span></div>
+    <figure class="door"><canvas data-door role="img" aria-label={g.art}></canvas><figcaption class="dim">{g.drag}</figcaption></figure>
+    <div class="desk">
+      <p class="commit"><span>{g.commit} <code data-commit>a41f09c</code></span><strong>{t.sim}</strong></p>
+      <ul>{g.criteria.map((c) => <li data-criterion data-result="none"><span>{c}</span><b>{t.js.result.none}</b></li>)}</ul>
+      <p class="say" role="status" data-say>{t.js.idle}</p>
+      <div class="acts">
+        <button class="plate" data-magnetic data-do="claim"><span>{g.claim}</span></button>
+        <button class="plate" data-magnetic data-do="run"><span>{g.run}</span></button>
+        <button class="plate" data-magnetic data-do="fix" disabled><span>{g.fix}</span></button>
+        <button class="plate" data-magnetic data-do="edit" disabled><span>{g.edit}</span></button>
+      </div>
+      <noscript><p>{g.noscript}</p></noscript>
+    </div>
+  </div>
+</section>
+<style>
+  .gate { transition: background-color .6s var(--ease), color .35s; }
+  .gate[data-state="no"] { --ground: #a82613; --fg: #fff6f0; --dim: #ffdccf; --line: #da7a66; }
+  .gate[data-state="go"] { --ground: var(--panel); --fg: var(--ink); --dim: #2f3c34; --line: #7e9585; }
+  header { display: grid; gap: 1rem; }
+  header h2 { margin-bottom: .5rem; }
+  .sim { border-top: 1px solid var(--line); padding-top: 1rem; }
+  .verdict { font: 400 clamp(6rem, min(39vw, 44svh), 48rem)/.8 var(--display); letter-spacing: -.05em; white-space: nowrap; margin: clamp(1.5rem, 3vw, 3rem) 0 clamp(1rem, 2vw, 2rem) -.05em; display: flex; user-select: none; }
+  .no { display: grid; grid-template-columns: 1fr; overflow: clip; transition: grid-template-columns .6s var(--ease); padding-block: .06em; margin-block: -.06em; }
+  .no > span { min-width: 0; transition: transform .6s var(--ease); display: block; }
+  .gate[data-state="go"] .no { width: 0; } .gate[data-state="go"] .no > span { transform: translateX(-110%); }
+  .go { padding-block: .06em; margin-block: -.06em; }
+  .gate[data-state="idle"] .verdict { opacity: .42; }
+  /* Stays under the bar while the desk is on screen, so every answer is read next to the word Simulation. */
+  .commit { display: flex; justify-content: space-between; gap: 1rem; max-width: none; position: sticky; top: var(--head-h); z-index: 1; padding-block: .4rem; margin-block: -.4rem; background: var(--ground); transition: background-color .6s var(--ease); }
+  .desk ul { border-top: 1px solid var(--line); margin-block: .75rem 1.1rem; }
+  .desk li { display: flex; justify-content: space-between; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+  .desk b { white-space: nowrap; min-width: 5.5em; text-align: right; }
+  .say { font-size: var(--lead); line-height: 1.4; min-height: 5.6em; max-width: 34ch; }
+  .acts { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .gate { padding-top: clamp(2.5rem, 3.5vw, 4rem); }
+  .door { margin-bottom: 1.5rem; } .door canvas { display: block; width: 100%; height: 17rem; touch-action: pan-y; } .door canvas:global(.near) { cursor: grab; } .door canvas:global(.held) { cursor: grabbing; }
+  .door figcaption { margin-top: .75rem; } :global(html:not(.js)) .door, :global(html:not(.js)) .acts, :global([data-motion="reduce"]) figcaption { display: none; }
+  @media (width >= 48rem) { .say { min-height: 2.8em; max-width: 52ch; } }
+  @media (width >= 64rem) {
+    header { grid-column: 1 / -1; grid-template-columns: subgrid; } header h2 { grid-column: 1 / span 7; grid-row: 1 / span 2; } header p { grid-column: 8 / -1; }
+    .desk { grid-column: 1 / span 7; } .verdict { grid-column: 1 / span 8; grid-row: 2; font-size: clamp(6rem, min(28vw, 25svh), 40rem); } .desk { grid-row: 3; } .door { grid-column: 9 / -1; grid-row: 2 / span 2; margin: clamp(1.5rem, 3vw, 3rem) 0 0; } .door canvas { height: clamp(28rem, 62svh, 42rem); }
+  }
+  /* On a laptop the word, the criteria and the buttons still share one screen. */
+  @media (width >= 64rem) and (height < 56rem) { .gate { padding-top: 1.5rem; } header h2 { font-size: calc(var(--head) * .8); } .verdict { font-size: max(5rem, 19svh); margin-block: 1.25rem .75rem; } .door { margin-top: 1.25rem; } .desk li { padding-block: .4rem; } .desk ul { margin-block: .5rem .75rem; } .say { margin-bottom: .75rem; } }
+  @media (width < 60rem) { .verdict { margin-top: calc(1.5rem + .1em); } }
+</style>
