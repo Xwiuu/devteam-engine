@@ -15,8 +15,8 @@ git archive "$sha" | tar x -C "$tmp/source"
 (cd "$tmp/source/rust" && CARGO_TARGET_DIR="$root/rust/target/package" \
   RUSTFLAGS="--remap-path-prefix=$tmp/source=dte --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo" \
   cargo build -q --release --locked -p dte-tui --target $target)
-git archive --format=tar --prefix="$name/" "$sha" -- dte install.sh pyproject.toml README.md CHANGELOG.md LICENSE NOTICE SECURITY.md \
-  CONTRIBUTING.md docs/guide docs/assets | tar x -C "$tmp/out"
+git archive --format=tar --prefix="$name/" "$sha" -- dte install.sh pyproject.toml README.md README.pt-BR.md CODE_OF_CONDUCT.md SUPPORT.md CHANGELOG.md LICENSE NOTICE SECURITY.md \
+  CONTRIBUTING.md docs/README.md docs/guide docs/assets | tar x -C "$tmp/out"
 mkdir "$tmp/out/$name/bin"
 install -m755 "rust/target/package/$target/release/dte-tui" "$tmp/out/$name/bin/dte-tui"
 python3 "$tmp/source/scripts/third_party.py" "$tmp/source/rust" > "$tmp/out/$name/bin/THIRD-PARTY-LICENSES.txt"

@@ -1,5 +1,12 @@
 # Changes
 
+Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are written as Python writes them: `3.0.0rc10` is the tenth candidate for 3.0.0.
+
+## Unreleased
+**Documentation**
+- New README in English and Portuguese, guides for installation and troubleshooting, a documentation index, support page, code of conduct, and forms for issues and pull requests. The engine is the same as in rc10.
+- The release notes live in the releases and here; the separate copy is gone.
+
 ## 3.0.0rc10 (2026-12-31, experimental)
 **Fixed**
 - Agents working without a person no longer stop at a permission question of Claude Code: what it would ask about is refused, and the agent goes on another way. rc9 lost its only real mission to such a question. Shown with the real Claude Code and a fake model; no real mission has run since.

@@ -1,0 +1,26 @@
+name: Defect
+description: Something does not do what it says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Vulnerabilities go [in private](https://github.com/Xwiuu/devteam-engine/security/advisories/new), not here. English or Portuguese.
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: And what you expected instead. }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: The smallest steps that show it }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version, description: The output of `dte --version`, placeholder: dte 3.0.0rc10 }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: System, description: "Distribution, architecture and terminal", placeholder: "Fedora 43, x86-64, Alacritty" }
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes: { label: Output of dte doctor, description: "Read it first: it names the folder of your project.", render: text }

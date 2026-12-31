@@ -36,6 +36,9 @@ integrated and the mission stops.
 
 **A key pressed while the window is being resized** may do nothing in the Command Center until you press another one: crossterm 0.29 holds it back.
 
+**A Command Center whose terminal disappears** without closing the session can stay behind and keep one core busy. Cause: a loop in crossterm 0.29 that does not end when
+the terminal returns nothing. Closing a normal terminal window ends it. See [troubleshooting](troubleshooting.md#command-center).
+
 **Permission questions.** In a trusted repository with the agents' network closed, Claude Code refuses what it would otherwise ask about, and the agent has to find another way.
 With `agent_network on`, or in a repository that is not trusted, it still asks: a planner or the CTO then waits for you in its terminal, with a hint only after 45 minutes.
 Read the command before you answer.

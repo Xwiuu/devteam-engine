@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/Xwiuu/devteam-engine/blob/main/docs/guide/troubleshooting.md
+    about: What dte doctor and a stopped mission are telling you
+  - name: Vulnerability
+    url: https://github.com/Xwiuu/devteam-engine/security/advisories/new
+    about: Report it in private
