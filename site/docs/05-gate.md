@@ -1,6 +1,6 @@
 # CTO_FINAL_GATE: DTE-WEB-02
 
-**CTO_FINAL_GATE = PENDENTE da aprovação visual do CTO.** Parte técnica: GO, concedido pelo CTO. Revisão criativa: feita, com o elenco redesenhado. O site publicado (`gh-pages`, `c15a27a`) continua sendo a versão anterior.
+**CTO_FINAL_GATE = GO. Publicado em 2026-12-31** em https://xwiuu.github.io/devteam-engine/ (`gh-pages` `21b378d`, push normal). Parte técnica: GO, concedido pelo CTO. Revisão criativa: feita, com o elenco redesenhado. A versão anterior está em `gh-pages-rollback-v1` (`c15a27a`).
 
 | Entrega | Estado |
 |---|---|

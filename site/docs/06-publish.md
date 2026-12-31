@@ -1,6 +1,6 @@
 # Publicação no GitHub Pages
 
-**Publicado em 2026-12-31** com estes passos, após a aprovação visual do CTO: a primeira versão. A DTE-WEB-02 aguarda aprovação. O link do website no repositório aponta para a página.
+**Publicado em 2026-12-31** com estes passos, após a aprovação visual do CTO: a primeira versão e, no mesmo dia, a DTE-WEB-02. O link do website no repositório aponta para a página.
 
 - Endereço: `https://xwiuu.github.io/devteam-engine/`. O caminho base vem de `astro.config.mjs`.
 - Outro endereço: `SITE_URL=https://exemplo.com/ npm run build` (com o caminho, se houver) e o mesmo `SITE_URL` em `node qa/dist.mjs`.
@@ -21,7 +21,9 @@ git -C "$out" push origin gh-pages
 gh api -X POST repos/Xwiuu/devteam-engine/pages -f 'source[branch]=gh-pages' -f 'source[path]=/'
 
 # 4. Conferir no ar (em site/)
-PREVIEW=https://xwiuu.github.io/devteam-engine/ node qa/check.mjs
+export PREVIEW=https://xwiuu.github.io/devteam-engine/
+node qa/check.mjs && BROWSER=firefox node qa/check.mjs && node qa/lighthouse.mjs
+python3 qa/webkit.py $PREVIEW
 ```
 O passo 3 só é necessário na primeira vez.
 
