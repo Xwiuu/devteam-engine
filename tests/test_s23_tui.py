@@ -62,8 +62,9 @@ def test_keys_mouse_resize_and_a_clean_exit(screen):
     assert s.p.poll() is None                                   # escape closed the help, not the program
     s.send(b"\x1b[<0;50;2M"); s.until("research and memory")    # a click on the fifth tab
     s.resize(24, 70); s.send("1"); s.until("PE")
-    s.resize(3, 10); time.sleep(.3); s.resize(40, 130)
-    s.send("q")
+    s.resize(3, 10); time.sleep(.3); s.resize(41, 130)
+    s.until("\x1b[41;")                                         # drawn at the new size: crossterm 0.29 holds back a key that comes
+    s.send("q")                                                 # with a resize until the next key (docs/guide/limitations.md)
     assert s.p.wait(5) == 0
     s.until("\x1b[?1049l")                                      # out of the alternate screen
     assert b"\x1b[?1000l" in s.seen and termios.tcgetattr(s.slave) == s.before
