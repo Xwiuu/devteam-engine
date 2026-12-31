@@ -18,7 +18,7 @@
 | Memory search | Lexical, not embeddings | |
 | Plan simulation | Ignores refusals, corrections, provider limits and memory; its predictions were not compared with later runs | |
 | Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
-| GitHub: CI, pull requests, releases | The workflow passes a linter; it never ran on GitHub | |
+| GitHub: CI, pull requests, releases | CI runs on GitHub: unit tests, Rust checks, licences and advisories. The integration suite runs only on the maintainer's machine. `dte issue` and `dte release` opened issues and a pull request in a test repository; their merge, tag and release steps never ran | |
 | Platforms | Linux x86-64, one Fedora host | |
 | External security audit | None | |
 
