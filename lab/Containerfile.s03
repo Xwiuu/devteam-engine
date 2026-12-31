@@ -1,0 +1,5 @@
+# Lab image for S03: the S01 image plus bubblewrap.  podman build -t dte-s03 -f lab/Containerfile.s03 lab
+FROM localhost/dte-s01
+USER root
+RUN apt-get update -qq && apt-get install -y -qq bubblewrap >/dev/null
+USER lab

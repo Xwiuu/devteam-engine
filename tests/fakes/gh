@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""SIMULATED GitHub CLI. State in $FAKE_GH (JSON); heads and merges are read from the bare remote in the state."""
+import json, os, subprocess, sys
+from pathlib import Path
+
+db = Path(os.environ["FAKE_GH"])
+data, a = json.loads(db.read_text()), sys.argv[1:]
+data.setdefault("calls", []).append(a)
+save = lambda: db.write_text(json.dumps(data))
+save()
+opt = lambda name: a[a.index(name) + 1]
+if data.get("down"):
+    sys.exit("error connecting to api.github.com")
+ref = lambda name: subprocess.run(["git", "-C", data["remote"], "rev-parse", "--verify", "-q", name],
+                                  capture_output=True, text=True).stdout.strip()
+
+
+def pr_view(pr):
+    return {**pr, "headRefOid": ref("refs/heads/" + pr["headRefName"]) if pr["state"] == "OPEN" else pr["headRefOid"]}
+
+
+if a[:2] == ["repo", "view"]:
+    print(json.dumps({"nameWithOwner": "lab/proj", "defaultBranchRef": {"name": "main"}}))
+elif a[:2] == ["issue", "list"]:
+    print(json.dumps([{"number": int(n), "title": i["title"], "labels": [], "state": "OPEN"} for n, i in data["issues"].items()]))
+elif a[:2] == ["issue", "view"]:
+    print(json.dumps({"number": int(a[2]), "url": f"https://example.invalid/{a[2]}", "labels": [], "state": "OPEN",
+                      **data["issues"][a[2]]}))
+elif a[:2] == ["pr", "list"]:
+    print(json.dumps([pr_view(p) for p in data.get("prs", []) if p["headRefName"] == opt("--head")]))
+elif a[:2] == ["pr", "create"]:
+    data.setdefault("prs", []).append({"number": len(data.get("prs", [])) + 1, "state": "OPEN", "url": "u",
+                                       "headRefName": opt("--head"), "baseRefName": opt("--base"), "headRefOid": "",
+                                       "title": opt("--title"), "body": Path(opt("--body-file")).read_text()})
+    save()
+    if data.pop("lose_reply", False):
+        save(); sys.exit("unexpected EOF")          # created on the server, the answer never arrived
+    print("u")
+elif a[:2] == ["pr", "edit"]:
+    data["prs"][int(a[2]) - 1]["body"] = Path(opt("--body-file")).read_text()
+    save()
+elif a[:2] == ["pr", "merge"]:
+    pr = data["prs"][int(a[2]) - 1]
+    head = ref("refs/heads/" + pr["headRefName"])
+    if opt("--match-head-commit") != head:
+        sys.exit("head commit does not match")
+    pr.update(state="MERGED", headRefOid=head, mergeCommit={"oid": head})
+    save()
+elif a[0] == "api":
+    path = a[1]
+    if path.endswith("/annotations"):
+        print(json.dumps(data.get("annotations", [])))
+    else:
+        sha = path.split("/commits/")[1].split("/")[0]
+        if path.split("?")[0].endswith("/status"):
+            found = data.get("statuses", {}).get(sha, [])
+            print(json.dumps({"total_count": len(found), "statuses": found}))
+            sys.exit(0)
+        runs = data.get("checks", {}).get(sha, [])
+        print(json.dumps({"total_count": len(runs), "check_runs": runs}))
+elif a[:2] == ["release", "view"]:
+    if a[2] not in data.get("releases", {}):
+        sys.exit("release not found")
+    print(json.dumps(data["releases"][a[2]]))
+elif a[:2] == ["release", "create"]:
+    data.setdefault("releases", {})[a[2]] = {"tagName": a[2]}
+    save()
+elif a[:2] == ["release", "list"]:
+    print(json.dumps([{"tagName": t} for t in data.get("releases", {})]))
+else:
+    sys.exit(f"fake gh: unknown {a}")

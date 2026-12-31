@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core", "tui"]
+
+[workspace.package]
+version = "3.0.0-rc.10"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = true
+panic = "unwind"

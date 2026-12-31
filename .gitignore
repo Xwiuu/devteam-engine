@@ -1,0 +1,7 @@
+lab/results/
+__pycache__/
+.pytest_cache/
+.serena/
+.claude/
+dist/
+rust/target/

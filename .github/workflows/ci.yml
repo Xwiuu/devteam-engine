@@ -1,0 +1,50 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install 1.88 stable --profile minimal --component clippy,rustfmt
+      - run: cargo +stable fmt --check
+        working-directory: rust
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+        working-directory: rust
+      - run: cargo +stable test --locked
+        working-directory: rust
+      - run: cargo +1.88 check --locked # the oldest supported compiler
+        working-directory: rust
+  licences-and-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable install --locked cargo-deny --version 0.22.3
+      - run: cargo deny check
+        working-directory: rust
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix: { python: ["3.11", "3.13"] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap openssh-server
+      # Ubuntu forbids unprivileged user namespaces by default; bubblewrap is made of them
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "${{ matrix.python }}" }
+      - run: pip install -q pytest
+      - run: cargo build --release --locked
+        working-directory: rust
+      - run: git config --global user.name ci && git config --global user.email ci@localhost && git config --global init.defaultBranch main
+      - run: tests/run.sh

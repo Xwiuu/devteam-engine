@@ -1,0 +1,865 @@
+//! Drawing. Every figure comes from `World`; what was not measured is "-".
+use crate::app::{App, Hit, TABS};
+use crate::crew::{Kind, Member, Mood};
+use crate::fmt::{clock, count, or_dash, span};
+use crate::sprites;
+use dte_core::admission;
+use dte_core::json::clean;
+use dte_core::world::World;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Cell, Clear, Gauge, Paragraph, Row, Sparkline, Table, Wrap};
+use ratatui::Frame;
+
+const DIM: Color = Color::DarkGray;
+const ACCENT: Color = Color::Cyan;
+
+fn hue(kind: Kind) -> Color {
+    match kind {
+        Kind::Cto => Color::Yellow,
+        Kind::Pe => Color::Magenta,
+        Kind::Worker => Color::Cyan,
+        Kind::Devops => Color::Blue,
+        Kind::Qa => Color::Green,
+        Kind::Security => Color::Red,
+        Kind::Release => Color::LightMagenta,
+    }
+}
+
+fn mood_color(mood: Mood) -> Color {
+    match mood {
+        Mood::Work | Mood::Happy => Color::Green,
+        Mood::Think | Mood::Check => Color::Cyan,
+        Mood::Wait => Color::Yellow,
+        Mood::Alert => Color::Red,
+        Mood::Idle | Mood::Off => DIM,
+    }
+}
+
+fn state_color(s: &str) -> Color {
+    match s {
+        "PASS" | "DONE" | "INTEGRATED" | "ACCEPTED" | "GO" | "ADOPT" | "VERIFIED" => Color::Green,
+        "FAIL" | "BLOCKED" | "REFUSED" | "REJECTED" | "NO_GO" | "REJECT" | "CANCELLED" => Color::Red,
+        "RUNNING" | "SUBMITTED" | "EXECUTING" | "SPEC" | "PLAN" | "GATES" | "FINAL" => Color::Cyan,
+        "PENDING" | "CHANGES_REQUESTED" | "WAITING_OWNER" | "UNVERIFIED" | "MORE_EVIDENCE" => Color::Yellow,
+        _ => DIM,
+    }
+}
+
+fn panel(title: &str) -> Block<'static> {
+    Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(DIM)).title(Span::from(format!(" {title} ")).bold())
+}
+
+fn field(name: &str, value: impl Into<String>) -> Line<'static> {
+    Line::from(vec![Span::from(format!("{name:<13}")).fg(DIM), Span::from(value.into())])
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    app.hits.clear();
+    let all = f.area();
+    if all.width < 36 || all.height < 8 {
+        f.render_widget(Paragraph::new(format!("{}{}", if app.world.demo { "DEMO " } else { "" }, phase(&app.world))).wrap(Wrap { trim: true }), all);
+    } else {
+        let [head, tabs, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(all);
+        header(f, app, head);
+        tab_bar(f, app, tabs);
+        match app.tab {
+            0 if body.width >= 100 && body.height >= 28 => stage(f, app, body),
+            0 => compact(f, app, body),
+            1 => agents(f, app, body),
+            2 => tasks(f, app, body),
+            3 => usage(f, app, body),
+            4 => research(f, app, body),
+            5 => metrics(f, app, body),
+            _ => logs(f, app, body),
+        }
+        footer(f, app, foot);
+        if app.help {
+            help(f, body);
+        }
+    }
+    if app.ascii || !app.color {
+        for cell in &mut f.buffer_mut().content {
+            if app.ascii && !cell.symbol().is_ascii() {
+                let c = cell.symbol().chars().next().map_or(' ', sprites::ascii);
+                cell.set_char(c);
+            }
+            if !app.color {
+                let modifier = cell.modifier;
+                cell.set_style(Style::reset().add_modifier(modifier));
+            }
+        }
+    }
+}
+
+fn phase(w: &World) -> String {
+    w.mission.as_ref().map_or("no mission".into(), |m| format!("{} {}{}", m.id, m.phase, if m.mode.is_empty() { String::new() } else { format!(" · {}", m.mode) }))
+}
+
+fn header(f: &mut Frame, app: &App, area: Rect) {
+    let w = &app.world;
+    let live = if w.demo {
+        Span::from(" DEMO: simulated data ").black().on_yellow().bold()
+    } else if w.controller.is_some() {
+        Span::from("● controller running").green()
+    } else {
+        Span::from("○ controller stopped").fg(DIM)
+    };
+    let color = w.mission.as_ref().map_or(DIM, |m| state_color(&m.phase));
+    let left = Line::from(vec![
+        Span::from(" ◆ DEVTEAM ENGINE ").fg(ACCENT).bold(),
+        live,
+        Span::from("  "),
+        Span::from(phase(w)).fg(color).bold(),
+        Span::from(format!("  {}", w.project)).fg(DIM),
+    ]);
+    let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(13)]).areas(area);
+    f.render_widget(left, a);
+    f.render_widget(Line::from(format!("{} UTC ", clock(w.now))).fg(DIM).right_aligned(), b);
+}
+
+fn tab_bar(f: &mut Frame, app: &mut App, area: Rect) {
+    let mut x = area.x + 1;
+    let short = area.width < 80;
+    for (n, name) in TABS.iter().enumerate() {
+        let label = if short && n != app.tab { format!(" {} ", n + 1) } else { format!(" {} {name} ", n + 1) };
+        let cell = Rect::new(x, area.y, label.len() as u16, 1).intersection(area);
+        let style = if n == app.tab { Style::new().fg(ACCENT).add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new().fg(DIM) };
+        f.render_widget(Span::styled(label, style), cell);
+        app.hits.push((cell, Hit::Tab(n)));
+        x += cell.width + 1;
+    }
+}
+
+fn footer(f: &mut Frame, app: &App, area: Rect) {
+    let line = if !app.notice.is_empty() {
+        Line::from(format!(" {}", app.notice)).yellow()
+    } else if let Some(p) = app.world.problems.first() {
+        Line::from(format!(" record problem: {p}")).red()
+    } else {
+        Line::from(" 1-7 screens  ↑↓ select  enter details  a open terminal  m motion  g ascii  ? help  q quit".replace('↑', "up/").replace('↓', "down")).fg(DIM)
+    };
+    f.render_widget(line, area);
+}
+
+fn help(f: &mut Frame, body: Rect) {
+    let area = body.centered(Constraint::Max(66), Constraint::Max(17));
+    f.render_widget(Clear, area);
+    let rows = [
+        ("1-7, tab", "change screen"),
+        ("up/down, j/k", "select an agent or a task, scroll the log"),
+        ("enter", "details of the selected agent"),
+        ("a", "open the agent's real terminal in Herdr; detach to come back"),
+        ("m", "motion on or off (also --no-motion)"),
+        ("g", "ASCII drawing on or off (also --ascii)"),
+        ("mouse", "click a tab, an agent or a task; wheel scrolls"),
+        ("q, esc", "leave: the team keeps working"),
+    ];
+    let mut lines: Vec<Line> = rows.iter().map(|(k, v)| field(k, *v)).collect();
+    lines.extend(
+        ["", "This screen only reads. '-' means not measured: nothing is estimated", "except cost, which is tokens at the public list price, not a bill."]
+            .map(Line::from),
+    );
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("help")), area);
+}
+
+// ---- overview
+fn stage(f: &mut Frame, app: &mut App, body: Rect) {
+    let [top, wire, middle, ops, bottom] =
+        Layout::vertical([Constraint::Length(7), Constraint::Length(1), Constraint::Fill(1), Constraint::Length(7), Constraint::Length(6)]).areas(body);
+    let count = app.members.len();
+    for (n, area) in Layout::horizontal([Constraint::Fill(1); 2]).split(top).iter().enumerate() {
+        card(f, app, n, *area);
+    }
+    courier(f, app, wire);
+    let workers = count - 6;
+    if workers == 0 {
+        let why = if !app.world.admission.is_empty() {
+            format!("no worker admitted: {}", app.world.admission)
+        } else {
+            "no developer at work: the scheduler opens zero to six, as tasks allow".into()
+        };
+        let [mid] = Layout::vertical([Constraint::Length(1)]).flex(ratatui::layout::Flex::Center).areas(middle);
+        f.render_widget(Line::from(why).fg(DIM).centered(), mid);
+    } else {
+        for (n, area) in Layout::horizontal(vec![Constraint::Fill(1); workers]).split(middle).iter().enumerate() {
+            card(f, app, 2 + n, *area);
+        }
+    }
+    for (n, area) in Layout::horizontal([Constraint::Fill(1); 4]).split(ops).iter().enumerate() {
+        card(f, app, count - 4 + n, *area);
+    }
+    let [a, b] = Layout::horizontal([Constraint::Percentage(45), Constraint::Fill(1)]).areas(bottom);
+    summary(f, app, a);
+    recent(f, app, b);
+}
+
+fn card(f: &mut Frame, app: &mut App, n: usize, area: Rect) {
+    app.hits.push((area, Hit::Agent(n)));
+    let m = &app.members[n];
+    let color = if m.mood == Mood::Off { DIM } else { hue(m.kind) };
+    let selected = app.agent == n;
+    let block = Block::bordered()
+        .border_type(if selected { BorderType::Thick } else { BorderType::Rounded })
+        .border_style(Style::new().fg(if selected {
+            Color::White
+        } else if m.mood == Mood::Alert {
+            Color::Red
+        } else {
+            color
+        }))
+        .title(Span::from(format!(" {} ", m.title)).fg(color).bold());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let drawing: Vec<Line> = sprites::sprite(m.kind, m.mood, if app.motion { app.frame + n * 5 } else { 0 }).into_iter().map(|l| Line::from(l).fg(color)).collect();
+    let text = about(&app.world, m);
+    let (draw, words) = if inner.width >= sprites::WIDTH + 14 {
+        let [d, _, t] = Layout::horizontal([Constraint::Length(sprites::WIDTH), Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
+        (d, t)
+    } else if inner.height >= sprites::HEIGHT + 3 {
+        let [d, t] = Layout::vertical([Constraint::Length(sprites::HEIGHT), Constraint::Fill(1)]).areas(inner);
+        (d.centered_horizontally(Constraint::Length(sprites::WIDTH)), t)
+    } else {
+        (Rect::ZERO, inner)
+    };
+    f.render_widget(Paragraph::new(drawing), draw);
+    let spare = words.height.saturating_sub(text.len() as u16 + 1);
+    f.render_widget(Paragraph::new(text), words);
+    if let Some(t) = m.unit.strip_prefix("w-").and_then(|id| app.world.task(id)).filter(|_| spare > 0) {
+        let below = Rect::new(inner.x, inner.bottom() - spare, inner.width, spare);
+        f.render_widget(Paragraph::new(t.prompt.clone()).fg(DIM).wrap(Wrap { trim: true }), below);
+    }
+}
+
+fn context(w: &World, m: &Member) -> String {
+    let Some(s) = w.sessions.get(&m.session) else { return "-".into() };
+    match (s.context, s.context_percent) {
+        (Some(c), Some(p)) => format!("{} ({p:.0}%)", count(c)),
+        (Some(c), None) => count(c),
+        _ => "-".into(),
+    }
+}
+
+fn about(w: &World, m: &Member) -> Vec<Line<'static>> {
+    let used = w.sample.units.get(&m.unit);
+    vec![
+        Line::from(vec![Span::from(m.mood.word()).fg(mood_color(m.mood)).bold()]),
+        Line::from(m.doing.clone()),
+        Line::from(vec![Span::from("model ").fg(DIM), Span::from(short(&m.model)), Span::from(if m.model_note == "configured" { " (set)" } else { "" }).fg(DIM)]),
+        Line::from(vec![Span::from("ctx ").fg(DIM), Span::from(context(w, m))]),
+        Line::from(vec![
+            Span::from("ram ").fg(DIM),
+            Span::from(or_dash(used, |u| format!("{:.0}M", u.mib))),
+            Span::from(" cpu ").fg(DIM),
+            Span::from(or_dash(used.and_then(|u| u.cpu), |c| format!("{c:.0}%"))),
+        ]),
+    ]
+}
+
+fn short(model: &str) -> String {
+    if model.is_empty() {
+        "-".into()
+    } else {
+        model.trim_start_matches("claude-").into()
+    }
+}
+
+/// The latest real handoff: a letter that crosses the stage once, then the record of it.
+fn courier(f: &mut Frame, app: &App, area: Rect) {
+    let Some(h) = app.world.handoffs.back() else { return };
+    let age = app.world.now - h.ts;
+    let place = |s: &str| s.to_lowercase().replace('_', " ");
+    let (from, to, what) = (place(&h.source), place(&h.target), format!(" {} {}", h.task, h.state));
+    const CROSSING_S: f64 = 4.0;
+    let room = (area.width as usize).saturating_sub(from.len() + to.len() + what.len() + 8);
+    let mut line = vec![Span::from(format!(" {from} ")).fg(DIM)];
+    if app.motion && (0.0..CROSSING_S).contains(&age) && room > 4 {
+        // between readings the frame counter carries it: a reading a second, eight frames
+        let at = ((age / CROSSING_S * room as f64) as usize + app.frame % 8 * room / 32).min(room - 1);
+        line.extend([Span::from("┄".repeat(at)).fg(DIM), Span::from("✉").yellow().bold(), Span::from("┄".repeat(room - 1 - at)).fg(DIM), Span::from("▶ ").fg(DIM)]);
+    } else {
+        line.push(Span::from("→ ").fg(DIM));
+    }
+    line.extend([Span::from(to).fg(DIM), Span::from(what).fg(state_color(&h.state))]);
+    if age >= CROSSING_S {
+        line.push(Span::from(format!("  {} ago", span(age))).fg(DIM));
+    }
+    f.render_widget(Line::from(line), area);
+}
+
+fn bar(f: &mut Frame, area: Rect, label: String, ratio: f64, color: Color) {
+    f.render_widget(Gauge::default().ratio(ratio.clamp(0.0, 1.0)).label(label).gauge_style(Style::new().fg(color).bg(Color::Black)), area);
+}
+
+fn summary(f: &mut Frame, app: &App, area: Rect) {
+    let w = &app.world;
+    let block = panel("mission");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let rows: [Rect; 4] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
+    let (done, total) = w.progress();
+    if total > 0 {
+        bar(f, rows[0], format!("{done} of {total} tasks integrated"), done as f64 / total as f64, Color::Green);
+    } else {
+        f.render_widget(Line::from("no task planned yet").fg(DIM), rows[0]);
+    }
+    let m = w.mission.as_ref();
+    let mut gates: Vec<Span> = vec![Span::from("gates ").fg(DIM)];
+    match m.filter(|m| !m.gates.is_empty()) {
+        Some(m) => gates.extend(m.gates.iter().map(|(g, s)| Span::from(format!("{g}:{s} ")).fg(state_color(s)))),
+        None => gates.push(Span::from("not run yet").fg(DIM)),
+    }
+    if let Some(m) = m.filter(|m| !m.decision.is_empty()) {
+        gates.push(Span::from(format!("CTO:{}", m.decision)).fg(state_color(&m.decision)).bold());
+    }
+    f.render_widget(Line::from(gates), rows[1]);
+    f.render_widget(Line::from(vec![Span::from("spent ").fg(DIM), Span::from(spent(w))]), rows[2]);
+    f.render_widget(Line::from(vec![Span::from("limits ").fg(DIM), Span::from(limits_line(w))]), rows[3]);
+}
+
+fn spent(w: &World) -> String {
+    let Some(a) = &w.api else { return "- (no request recorded)".into() };
+    let cap = w.caps.2.map(|c| format!(" of ${c:.2}")).unwrap_or_default();
+    format!("{} tokens, {}{cap} at list price", count(a.tokens), or_dash(a.usd, |u| format!("${u:.4}")))
+}
+
+fn limits_line(w: &World) -> String {
+    if w.limits.is_empty() {
+        return "- (not reported by the provider)".into();
+    }
+    // the API headers and the status line name the same two windows differently: one figure each, the latest
+    let mut shown: Vec<(&str, f64, f64)> = vec![];
+    for l in &w.limits {
+        let name = match l.name.as_str() {
+            "five hour" => "5h",
+            "seven day" => "7d",
+            other => other,
+        };
+        match shown.iter_mut().find(|s| s.0 == name) {
+            Some(s) if l.at > s.2 => *s = (name, l.used_percent, l.at),
+            Some(_) => {}
+            None => shown.push((name, l.used_percent, l.at)),
+        }
+    }
+    shown.iter().map(|(name, used, _)| format!("{name} {used:.0}%")).collect::<Vec<_>>().join("  ")
+}
+
+fn event_line(e: &dte_core::world::Event) -> Line<'static> {
+    let color = match e.what.as_str() {
+        "refused" | "tick-error" | "mission-blocked" | "provider-down" | "attention" | "role-failed" => Color::Red,
+        "delivery" | "review" | "task" => state_color(&e.detail),
+        "model" => Color::Magenta,
+        _ => Color::Reset,
+    };
+    Line::from(vec![
+        Span::from(format!("{} ", clock(e.ts))).fg(DIM),
+        Span::from(format!("{:<10} ", e.task)),
+        Span::from(format!("{:<13} ", e.what)).fg(color),
+        Span::from(e.detail.clone()),
+    ])
+}
+
+fn recent(f: &mut Frame, app: &App, area: Rect) {
+    let n = area.height.saturating_sub(2) as usize;
+    let ev = &app.world.events;
+    let lines: Vec<Line> = ev.iter().skip(ev.len().saturating_sub(n)).map(event_line).collect();
+    f.render_widget(Paragraph::new(lines).block(panel("latest events")), area);
+}
+
+/// For small terminals: one line for each agent, the same facts, no stage.
+fn compact(f: &mut Frame, app: &mut App, body: Rect) {
+    const SPIN: [&str; 4] = ["◐", "◓", "◑", "◒"];
+    let lines = app.members.len() as u16;
+    let [list, rest] = Layout::vertical([Constraint::Length(lines), Constraint::Fill(1)]).areas(body);
+    // when they do not all fit, what is working or needs a person comes first
+    let mut order: Vec<usize> = (0..app.members.len()).collect();
+    if lines > list.height {
+        order.sort_by_key(|n| matches!(app.members[*n].mood, Mood::Idle | Mood::Off));
+    }
+    for (row, n) in order.into_iter().enumerate().take(list.height as usize) {
+        let m = &app.members[n];
+        let area = Rect::new(list.x, list.y + row as u16, list.width, 1);
+        let busy = matches!(m.mood, Mood::Work | Mood::Think | Mood::Check);
+        let mark = match m.mood {
+            _ if busy && app.motion => ["|", "/", "-", "\\"].get(app.frame / 2 % 4).filter(|_| app.ascii).copied().unwrap_or(SPIN[app.frame / 2 % 4]),
+            Mood::Alert => "!",
+            _ if busy => "*",
+            _ => "·",
+        };
+        let line = Line::from(vec![
+            Span::from(format!(" {mark} ")).fg(mood_color(m.mood)),
+            Span::from(format!("{:<12.12} ", if m.kind == Kind::Pe { "PE" } else { &m.title })).fg(hue(m.kind)).bold(),
+            Span::from(format!("{:<9} ", m.mood.word())).fg(mood_color(m.mood)),
+            Span::from(format!("{:<10.10} ", short(&m.model))).fg(DIM),
+            Span::from(m.doing.clone()),
+        ]);
+        f.render_widget(if app.agent == n { line.reversed() } else { line }, area);
+        app.hits.push((area, Hit::Agent(n)));
+    }
+    if rest.height >= 6 {
+        let [a, b] = Layout::vertical([Constraint::Length(6), Constraint::Fill(1)]).areas(rest);
+        summary(f, app, a);
+        if b.height > 2 {
+            recent(f, app, b);
+        }
+    }
+}
+
+// ---- agents
+fn header_row(names: &[&'static str]) -> Row<'static> {
+    Row::new(names.iter().map(|n| Cell::from(*n)).collect::<Vec<_>>()).style(Style::new().fg(DIM).add_modifier(Modifier::BOLD))
+}
+
+/// Clickable rows of a table with a border and a header, `first` being the first one shown.
+fn rows_hit(app: &mut App, area: Rect, first: usize, len: usize, hit: fn(usize) -> Hit) {
+    for n in 0..(area.height.saturating_sub(3) as usize).min(len.saturating_sub(first)) {
+        app.hits.push((Rect::new(area.x, area.y + 2 + n as u16, area.width, 1), hit(first + n)));
+    }
+}
+
+fn window(selected: usize, height: u16) -> usize {
+    (selected + 1).saturating_sub(height.saturating_sub(3).max(1) as usize)
+}
+
+fn agents(f: &mut Frame, app: &mut App, body: Rect) {
+    let [list, detail] = Layout::vertical([Constraint::Length((app.members.len() as u16 + 3).min(body.height * 3 / 5)), Constraint::Fill(1)]).areas(body);
+    let first = window(app.agent, list.height);
+    let w = &app.world;
+    let rows = app.members.iter().enumerate().skip(first).map(|(n, m)| {
+        let (s, u) = (w.sessions.get(&m.session), w.sample.units.get(&m.unit));
+        let row = Row::new(vec![
+            Cell::from(m.title.clone()).style(Style::new().fg(hue(m.kind)).bold()),
+            Cell::from(m.mood.word()).style(Style::new().fg(mood_color(m.mood))),
+            Cell::from(short(&m.model)),
+            Cell::from(context(w, m)),
+            Cell::from(or_dash(s, |s| count(s.total.output))),
+            Cell::from(or_dash(s, |s| format!("{:.4}", s.usd))),
+            Cell::from(or_dash(u, |u| format!("{:.0}", u.mib))),
+            Cell::from(or_dash(u.and_then(|u| u.cpu), |c| format!("{c:.0}"))),
+            Cell::from(m.doing.clone()),
+        ]);
+        if n == app.agent {
+            row.reversed()
+        } else {
+            row
+        }
+    });
+    let widths = [18, 10, 12, 12, 8, 8, 6, 5].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let title = if app.extra > 0 { format!("agents (+{} task(s) not on stage)", app.extra) } else { "agents".into() };
+    f.render_widget(
+        Table::new(rows, widths).header(header_row(&["agent", "state", "model", "context", "out tok", "US$ est", "MiB", "CPU%", "doing"])).block(panel(&title)),
+        list,
+    );
+    let Some(m) = app.members.get(app.agent) else { return };
+    let block = panel(&m.title);
+    let inner = block.inner(detail);
+    f.render_widget(block, detail);
+    let [art, text] = Layout::horizontal([Constraint::Length(if inner.width > 60 { sprites::WIDTH + 2 } else { 0 }), Constraint::Fill(1)]).areas(inner);
+    f.render_widget(Paragraph::new(sprites::sprite(m.kind, m.mood, if app.motion { app.frame } else { 0 }).map(|l| Line::from(l).fg(hue(m.kind))).to_vec()), art);
+    let s = w.sessions.get(&m.session);
+    let alive = w.sample.alive.get(&m.unit);
+    let mut lines = vec![
+        field("doing", m.doing.clone()),
+        field("model", format!("{} ({})", if m.model.is_empty() { "-" } else { &m.model }, m.model_note)),
+        field(
+            "process",
+            match alive {
+                None => "-".into(),
+                Some(0) => "none".into(),
+                Some(1) => "alive".into(),
+                Some(n) => format!("{n} (duplicated)"),
+            },
+        ),
+        field("session", if m.session.is_empty() { "-".into() } else { m.session.clone() }),
+        field(
+            "context",
+            s.map_or("-".into(), |s| {
+                format!(
+                    "{} tokens in the last prompt; window {}; {} used, as the CLI reports it",
+                    or_dash(s.context, count),
+                    or_dash(s.window, count),
+                    or_dash(s.context_percent, |p| format!("{p:.0}%"))
+                )
+            }),
+        ),
+        field(
+            "tokens",
+            s.map_or("-".into(), |s| {
+                format!(
+                    "in {}  out {}  cache read {}  cache write {}  in {} responses",
+                    count(s.total.input),
+                    count(s.total.output),
+                    count(s.total.cache_read),
+                    count(s.total.cache_write),
+                    s.responses
+                )
+            }),
+        ),
+        field("tools", s.map_or("-".into(), |s| s.tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join("  "))),
+    ];
+    if let Some(t) = m.unit.strip_prefix("w-").and_then(|id| w.task(id)) {
+        lines.push(field("task", t.prompt.clone()));
+        lines.push(field("attempts", format!("{} execution(s), {} refusal(s), {} review round(s), {} crash(es)", t.executions, t.refusals, t.rounds, t.crashes)));
+    }
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), text);
+    let len = app.members.len();
+    rows_hit(app, list, first, len, Hit::Agent);
+}
+
+// ---- tasks
+fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
+    let len = app.world.tasks.len();
+    if len == 0 {
+        f.render_widget(Paragraph::new("no task recorded in this project").fg(DIM).block(panel("tasks")), body);
+        return;
+    }
+    let [list, detail] = Layout::vertical([Constraint::Fill(1), Constraint::Length(12.min(body.height / 2))]).areas(body);
+    let first = window(app.task, list.height);
+    let w = &app.world;
+    let rows = w.tasks.iter().enumerate().skip(first).map(|(n, t)| {
+        let state = |s: &str| Cell::from(if s.is_empty() { "-".to_string() } else { s.to_string() }).style(Style::new().fg(state_color(s)));
+        let took = t.first_started.map(|s| span(t.done_at.unwrap_or(w.now) - s));
+        let note = if !t.attention.is_empty() {
+            t.attention.clone()
+        } else if w.next.contains(&t.item.id) {
+            "ready to start".into()
+        } else if t.waiting.is_empty() {
+            t.prompt.clone()
+        } else {
+            t.waiting.clone()
+        };
+        let row = Row::new(vec![
+            Cell::from(t.item.id.clone()).bold(),
+            state(&t.item.task),
+            state(&t.item.delivery),
+            state(&t.review),
+            Cell::from(or_dash(took, |s| s)),
+            Cell::from(if t.item.deps.is_empty() { "-".into() } else { clean(&t.item.deps.join(",")) }),
+            Cell::from(note),
+        ]);
+        if n == app.task {
+            row.reversed()
+        } else {
+            row
+        }
+    });
+    let widths = [12, 10, 11, 18, 8, 14].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let (done, total) = w.progress();
+    f.render_widget(
+        Table::new(rows, widths)
+            .header(header_row(&["task", "state", "delivery", "review", "time", "depends on", "now"]))
+            .block(panel(&format!("tasks: {done} of {total} integrated"))),
+        list,
+    );
+    let t = &w.tasks[app.task];
+    let mut gates = vec![Span::from(format!("{:<13}", "gates")).fg(DIM)];
+    gates.extend(t.gates.iter().map(|(g, s)| Span::from(format!("{g}:{s} ")).fg(state_color(s))));
+    let lines = vec![
+        Line::from(gates),
+        field("tests", or_dash(t.tests, |n| format!("{n} executed by the controller on the candidate"))),
+        field("model", if t.model.is_empty() { "-".into() } else { format!("{} ({})", t.model, t.model_why) }),
+        field("attempts", format!("{} execution(s), {} refusal(s), {} review round(s), {} crash(es)", t.executions, t.refusals, t.rounds, t.crashes)),
+        field("attention", if t.attention.is_empty() { "-".into() } else { t.attention.clone() }),
+        field("review", if t.review_note.is_empty() { "-".into() } else { t.review_note.clone() }),
+        field("summary", if t.summary.is_empty() { "-".into() } else { t.summary.clone() }),
+        field("scope", clean(&t.item.scope.join(" "))),
+        field("what", t.prompt.clone()),
+    ];
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel(&t.item.id)), detail);
+    rows_hit(app, list, first, len, Hit::Task);
+}
+
+// ---- usage
+fn usage(f: &mut Frame, app: &App, body: Rect) {
+    let w = &app.world;
+    let [top, middle, bottom] = Layout::vertical([Constraint::Length(6), Constraint::Length(w.limits.len().max(1) as u16 + 3), Constraint::Fill(1)]).areas(body);
+    let block = panel("this project, counted by the broker");
+    let inner = block.inner(top);
+    f.render_widget(block, top);
+    let rows: [Rect; 4] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
+    match &w.api {
+        None => f.render_widget(Line::from("- no request recorded").fg(DIM), rows[0]),
+        Some(a) => {
+            let capped = |f: &mut Frame, at: Rect, what: String, used: f64, cap: Option<f64>, shown: Option<String>| match cap {
+                Some(c) => bar(
+                    f,
+                    at,
+                    format!("{what} of {}", shown.unwrap_or_default()),
+                    used / c,
+                    if used >= c {
+                        Color::Red
+                    } else if used >= 0.8 * c {
+                        Color::Yellow
+                    } else {
+                        Color::Green
+                    },
+                ),
+                None => f.render_widget(Line::from(format!("{what} (no cap set)")), at),
+            };
+            capped(f, rows[0], format!("{} requests", a.requests), a.requests as f64, w.caps.0.map(|c| c as f64), w.caps.0.map(count));
+            capped(f, rows[1], format!("{} tokens", count(a.tokens)), a.tokens as f64, w.caps.1.map(|c| c as f64), w.caps.1.map(count));
+            capped(
+                f,
+                rows[2],
+                format!("{} at list price", or_dash(a.usd, |u| format!("US$ {u:.4}"))),
+                a.usd.unwrap_or(0.0),
+                w.caps.2,
+                w.caps.2.map(|c| format!("US$ {c:.2}")),
+            );
+            let missing = if a.unpriced > 0 { format!("  ({} older request(s) without a price)", a.unpriced) } else { String::new() };
+            f.render_widget(
+                Line::from(format!(
+                    "input {}  output {}  cache read {}  cache write {}{missing}",
+                    or_dash(a.input, count),
+                    or_dash(a.output, count),
+                    or_dash(a.cache_read, count),
+                    or_dash(a.cache_write, count)
+                ))
+                .fg(DIM),
+                rows[3],
+            );
+        }
+    }
+    if w.limits.is_empty() {
+        let text = "- no limit was reported. They appear when the API answers with limit headers, or when Claude Code's status line carries them.";
+        f.render_widget(Paragraph::new(text).fg(DIM).wrap(Wrap { trim: true }).block(panel("subscription and API limits")), middle);
+    } else {
+        let rows = w.limits.iter().map(|l| {
+            let color = if l.used_percent >= 90.0 {
+                Color::Red
+            } else if l.used_percent >= 70.0 {
+                Color::Yellow
+            } else {
+                Color::Green
+            };
+            let filled = (l.used_percent.clamp(0.0, 100.0) / 5.0).round() as usize;
+            Row::new(vec![
+                Cell::from(l.name.clone()),
+                Cell::from(format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled))).style(Style::new().fg(color)),
+                Cell::from(format!("{:.0}%", l.used_percent)),
+                Cell::from(or_dash(l.resets_at, |r| format!("in {}", span(r - w.now)))),
+                Cell::from(l.source),
+                Cell::from(format!("{} ago", span(w.now - l.at))),
+            ])
+        });
+        let widths = [16, 21, 6, 12, 14, 10].map(Constraint::Length);
+        f.render_widget(
+            Table::new(rows, widths).header(header_row(&["window", "used", "", "resets", "source", "reported"])).block(panel("subscription and API limits, as reported")),
+            middle,
+        );
+    }
+    let mut by: Vec<(String, dte_core::prices::Usage, usize, f64)> = vec![];
+    for s in w.sessions.values() {
+        let name = if s.model.is_empty() { "?".into() } else { s.model.clone() };
+        let at = by.iter().position(|b| b.0 == name).unwrap_or_else(|| {
+            by.push((name, Default::default(), 0, 0.0));
+            by.len() - 1
+        });
+        let b = &mut by[at];
+        b.1.input += s.total.input;
+        b.1.output += s.total.output;
+        b.1.cache_read += s.total.cache_read;
+        b.1.cache_write += s.total.cache_write;
+        b.2 += 1;
+        b.3 += s.usd;
+    }
+    by.sort_by(|a, b| b.3.total_cmp(&a.3));
+    let rows = by
+        .into_iter()
+        .map(|(m, u, n, usd)| Row::new([m, n.to_string(), count(u.input), count(u.output), count(u.cache_read), count(u.cache_write), format!("{usd:.4}")]));
+    let widths = [28, 9, 10, 10, 12, 12, 10].map(Constraint::Length);
+    f.render_widget(
+        Table::new(rows, widths)
+            .header(header_row(&["model", "sessions", "input", "output", "cache read", "cache write", "US$ est"]))
+            .block(panel("by model, from the sessions' transcripts")),
+        bottom,
+    );
+}
+
+// ---- research
+fn research(f: &mut Frame, app: &App, body: Rect) {
+    let w = &app.world;
+    let mut lines = vec![];
+    match w.mission.as_ref().filter(|m| m.kind == "research") {
+        Some(m) => {
+            lines.extend([
+                field("question", m.text.clone()),
+                field("phase", m.phase.clone()),
+                field("decision", if m.decision.is_empty() { "-".into() } else { format!("{}: {}", m.decision, m.note) }),
+                Line::default(),
+            ]);
+            for c in &m.claims {
+                lines.push(Line::from(vec![
+                    Span::from(format!("{:<8} ", c.id)).bold(),
+                    Span::from(format!("{:<11} ", c.state)).fg(state_color(&c.state)),
+                    Span::from(format!("{:<7} ", c.confidence)).fg(DIM),
+                    Span::from(c.claim.clone()),
+                ]));
+            }
+            if m.claims.is_empty() {
+                lines.push(Line::from("claims appear here when the CTO decides on them").fg(DIM));
+            }
+            lines.push(Line::default());
+            lines.push(Line::from("VERIFIED: its quotes and experiments were checked by the controller; whether they prove the claim is a judgement.").fg(DIM));
+        }
+        None => lines.push(Line::from("the current mission is not research: `dte research \"question\"` starts one").fg(DIM)),
+    }
+    if let Some(m) = &w.mission {
+        lines.extend([Line::default(), Line::from("earlier missions").bold()]);
+        lines.extend(m.history.iter().rev().map(|(id, phase, text)| {
+            Line::from(vec![Span::from(format!("{id:<5} ")).bold(), Span::from(format!("{phase:<9} ")).fg(state_color(phase)), Span::from(text.clone())])
+        }));
+        if m.history.is_empty() {
+            lines.push(Line::from("none").fg(DIM));
+        }
+    }
+    lines.extend([Line::default(), field("memory", or_dash(w.lessons, |n| format!("{n} lesson(s) recorded: `dte memory list`")))]);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("research and memory")), body);
+}
+
+// ---- metrics
+fn metrics(f: &mut Frame, app: &App, body: Rect) {
+    let w = &app.world;
+    let [left, right] = Layout::horizontal([Constraint::Fill(1); 2]).areas(body);
+    let [quality, machine] = Layout::vertical([Constraint::Length(12), Constraint::Fill(1)]).areas(left);
+    let [cpu, ram] = Layout::vertical([Constraint::Fill(1); 2]).areas(right);
+    let done: Vec<_> = w.tasks.iter().filter(|t| t.item.delivery == "INTEGRATED").collect();
+    let clean = done.iter().filter(|t| t.refusals == 0 && t.rounds == 0).count();
+    let mut times: Vec<f64> = done.iter().filter_map(|t| Some(t.done_at? - t.first_started?)).collect();
+    times.sort_by(f64::total_cmp);
+    let median = (!times.is_empty()).then(|| (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2.0);
+    let sum = |get: fn(&dte_core::world::Task) -> u64| w.tasks.iter().map(get).sum::<u64>().to_string();
+    let lines = vec![
+        field("integrated", format!("{} of {} task(s)", done.len(), w.tasks.len())),
+        field("first pass", if done.is_empty() { "-".into() } else { format!("{clean} of {}, by the ledger's counters", done.len()) }),
+        field("median time", or_dash(median, |m| format!("{} from start to done (n={})", span(m), times.len()))),
+        field("refusals", sum(|t| t.refusals)),
+        field("review rounds", sum(|t| t.rounds)),
+        field("crashes", sum(|t| t.crashes)),
+        field("workers", format!("{} at work, ceiling {}", w.tasks.iter().filter(|t| t.item.working()).count(), w.ceiling)),
+        field(
+            "next worker",
+            match admission::admit(w.tasks.iter().filter(|t| t.item.working()).count(), w.ceiling, w.host.readings, admission::PER_WORKER_MIB, false) {
+                Ok(()) => "the machine and the ceiling allow it".into(),
+                Err(why) => why,
+            },
+        ),
+        Line::from("full figures and their definitions: dte insights").fg(DIM),
+    ];
+    f.render_widget(Paragraph::new(lines).block(panel("engineering")), quality);
+    let r = w.host.readings;
+    let mut lines = vec![
+        field("host memory", format!("{} of {} MiB available", or_dash(r.available_mib, |n| n.to_string()), or_dash(w.host.total_mib, |n| n.to_string()))),
+        field("pressure", or_dash(r.pressure, |p| format!("{p:.1}% (PSI, 10 s)"))),
+        field("load", or_dash(r.load, |l| format!("{l:.2} per CPU, {} CPUs", w.host.cpus))),
+        Line::default(),
+    ];
+    for g in dte_core::procs::GROUPS {
+        lines.push(field(
+            g,
+            or_dash(w.sample.groups.get(g), |u| format!("{:>3} proc  {:>6.0} MiB  {:>5} CPU", u.processes, u.mib, or_dash(u.cpu, |c| format!("{c:.0}%")))),
+        ));
+    }
+    f.render_widget(Paragraph::new(lines).block(panel("machine")), machine);
+    let last = app.history.back();
+    for (area, name, value, data) in [
+        (cpu, "CPU, percent of one core", or_dash(last, |h| format!("{:.0}%", h.0)), app.history.iter().map(|h| h.0 as u64).collect::<Vec<_>>()),
+        (ram, "memory, MiB (PSS)", or_dash(last, |h| format!("{:.0}", h.1)), app.history.iter().map(|h| h.1 as u64).collect()),
+    ] {
+        let block = panel(&format!("{name}: {value}, since this screen opened"));
+        let skip = data.len().saturating_sub(block.inner(area).width as usize);
+        f.render_widget(Sparkline::default().data(&data[skip..]).style(Style::new().fg(ACCENT)).block(block), area);
+    }
+}
+
+// ---- logs
+fn logs(f: &mut Frame, app: &App, body: Rect) {
+    let (n, len) = (body.height.saturating_sub(2) as usize, app.world.events.len());
+    let end = len.saturating_sub(app.scroll).max(n.min(len));
+    let lines: Vec<Line> = app.world.events.iter().skip(end.saturating_sub(n)).take(n).map(event_line).collect();
+    let title = if app.scroll > 0 { format!("events: {} newer below (end key)", len - end) } else { "events, newest at the bottom".into() };
+    f.render_widget(Paragraph::new(lines).block(panel(&title)), body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn screen(app: &mut App, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| draw(f, app)).unwrap();
+        t.backend().to_string()
+    }
+
+    #[test]
+    fn the_same_window_from_two_sources_is_one_figure_the_latest() {
+        let mut w = demo::world(20.0, 1e9);
+        let like = w.limits[0].clone();
+        w.limits = [("5h", 28.0, 10.0), ("tokens", 3.0, 10.0), ("five hour", 31.0, 20.0), ("seven day", 17.0, 5.0)]
+            .map(|(name, used_percent, at)| dte_core::sessions::Limit { name: name.into(), used_percent, at, ..like.clone() })
+            .to_vec();
+        assert_eq!(limits_line(&w), "5h 31%  tokens 3%  7d 17%");
+    }
+
+    #[test]
+    fn every_screen_draws_at_every_size_and_says_it_is_a_demo() {
+        for second in (0..64).step_by(5) {
+            let mut app = App::new(demo::world(second as f64, 1e6));
+            for tab in 0..TABS.len() {
+                app.show(tab);
+                for (w, h) in [(1, 1), (20, 5), (36, 8), (60, 15), (80, 24), (99, 40), (120, 34), (240, 70)] {
+                    app.frame += 7;
+                    let s = screen(&mut app, w, h);
+                    assert!(w < 36 || s.contains("DEMO"), "{s}");
+                    assert!(app.hits.iter().all(|(r, _)| r.right() <= w && r.bottom() <= h));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_project_draws_and_claims_nothing() {
+        let mut app = App::new(World::default());
+        for tab in 0..TABS.len() {
+            app.show(tab);
+            let s = screen(&mut app, 120, 40);
+            assert!(!s.contains("DEMO") && !s.contains("NaN") && !s.contains("$0"), "{s}");
+        }
+    }
+
+    #[test]
+    fn ascii_is_only_ascii_and_without_motion_nothing_moves() {
+        let mut app = App::new(demo::world(20.0, 1e6));
+        (app.ascii, app.motion) = (true, false);
+        for tab in 0..TABS.len() {
+            app.show(tab);
+            let before = screen(&mut app, 130, 40);
+            app.frame += 13;
+            assert_eq!(before, screen(&mut app, 130, 40));
+            assert!(before.is_ascii(), "{before}");
+            assert!(!before.replace("? help", "").contains('?'), "{before}");
+        }
+        app.motion = true;
+        app.show(0);
+        let before = screen(&mut app, 130, 40);
+        app.frame += 5;
+        assert_ne!(before, screen(&mut app, 130, 40));
+    }
+
+    #[test]
+    fn a_click_selects_the_card_and_a_second_one_opens_it() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut app = App::new(demo::world(20.0, 1e6));
+        screen(&mut app, 130, 40);
+        let (r, _) = *app.hits.iter().find(|(_, h)| *h == Hit::Agent(1)).unwrap();
+        let click = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: r.x + 1, row: r.y + 1, modifiers: KeyModifiers::NONE };
+        app.mouse(click);
+        assert_eq!((app.agent, app.tab), (1, 0));
+        app.mouse(click);
+        assert_eq!(app.tab, 1);
+    }
+}

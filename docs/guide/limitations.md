@@ -1,0 +1,49 @@
+# What is proven, simulated and pending
+
+| Area | State | Basis |
+|---|---|---|
+| 2.0 engine: plan, parallel work, gates, review, final decision | One real mission completed end to end with a small model (Haiku), two workers | recorded run, 2.0.0rc1 |
+| **3.0.0rc10, this version** | rc9 with one fix: the permission question that stopped it is refused instead of asked, shown by replaying the same command in the real Claude Code with a fake model. **No real mission has run with it** | `tests/test_s09r1_network.py`, recorded replay |
+| 3.0.0rc9 | Every answer that stopped an earlier mission was replayed with simulated agents, and through the real Claude Code with a fake model. **No real mission has finished with it.** In the one that ran, the form of the specification was corrected by itself and the code passed all 113 hidden tests, but the final decision stopped at a permission question of Claude Code and never came | recorded run, `tests/test_bench08_answers.py` |
+| 3.0.0rc8 on a benchmark task (Haiku) | **Did not finish.** The planner wrote its plan in the wrong form twice, and the mission stopped before any code. The new final decision and the reuse of test runs were tested only with simulated agents | recorded run, `tests/test_bench07_final_gate.py` |
+| 3.0.0rc6 on the same task | Finished by itself in 25 minutes and passed all 113 hidden tests, but **its final gate approved a small requirement defect that it had noticed itself**: a rare block of addresses was refused instead of accepted. Its own tests caught 8 of 9 planted defects. rc8 changes how that is decided. Read the diff before you merge | recorded run |
+| 3.0.0rc6 on a small invented project (Haiku), two workers | Finished with a `GO` after the controller and a worker were killed, and the controller again during a review | recorded run |
+| Earlier 3.0 candidates | rc1, rc3 and rc5 each failed to finish a real mission. Those causes are fixed; each fix has a test | recorded runs |
+| Compared with Claude Code alone, on one task | 15% cheaper at list price, 2.7 times as long, no better quality shown (3.0.0rc6) | one run each |
+| Command Center | Checked against its sources every 15 s of a real mission; opens the agents' real terminals and comes back. Other terminals and fonts: not tested | recorded run, `tests/test_s23_tui.py`, integration |
+| Context percentage | Seen from real sessions. It is Claude Code's own figure, shown as reported; it does not equal tokens divided by the reported window | recorded run, `tests/test_s24_telemetry.py` |
+| Subscription limits | Seen from real responses, and shown only when reported. The header names are observed convention, not a documented contract | same |
+| Limits of other providers (Codex and others) | Not read | |
+| Model ladder and lesson recall | Rules tested; **benefit not measured** | `tests/test_s25_adaptive.py` |
+| Memory search | Lexical, not embeddings | |
+| Plan simulation | Ignores refusals, corrections, provider limits and memory; its predictions were not compared with later runs | |
+| Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
+| GitHub: CI, pull requests, releases | The workflow passes a linter; it never ran on GitHub | |
+| Platforms | Linux x86-64, one Fedora host | |
+| External security audit | None | |
+
+**Herdr's first run.** The first time you open an agent's terminal, Herdr greets you and then offers to install integrations for every coding agent it finds.
+Leave that screen with Esc. Installing changes the settings of those agents in your home directory, and DTE refuses to start while the Claude one is
+there; `herdr integration uninstall claude` undoes it.
+
+**Recoveries.** Work cut off by the death of the controller goes on as soon as you run `dte start`. A lost connection is noticed after about a minute and
+retried after five. A reviewer or planner that stops without answering is asked again after two minutes. Repeating a lost review from scratch was tested only
+with simulated agents.
+
+**The final decision.** It has to answer for each item of your own words, and any departure it reports refuses the work. The controller does not judge content:
+a departure that no agent notices is not found. When a task already integrated has a frozen check that demands something your words forbid, the correction cannot be
+integrated and the mission stops.
+
+**Permission questions.** In a trusted repository with the agents' network closed, Claude Code refuses what it would otherwise ask about, and the agent has to find another way.
+With `agent_network on`, or in a repository that is not trusted, it still asks: a planner or the CTO then waits for you in its terminal, with a hint only after 45 minutes.
+Read the command before you answer.
+
+**An answer in the wrong form.** Claude Code corrects the form of a specification or a plan with the agent, and the controller checks it again. If it is still wrong, the same
+session is asked up to twice more, and then the mission is `BLOCKED`; `dte retry` asks again. A final decision that cannot be read refuses the candidate when it reports a departure.
+If DTE dies in the middle of such a recovery, one try may be counted twice. While a specification or a plan is being written its pane shows only a notice.
+
+**Time.** The project's own tests run for every new commit, and again without the change to show that new tests fail. A run that passed is not repeated on the same
+commit, so a test that fails only now and then may be seen once instead of twice. With a slow test suite, this is most of the wait.
+
+Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on reboot;
+cost is a list-price estimate from a table dated 2026-12-29.

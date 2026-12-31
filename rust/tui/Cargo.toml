@@ -1,0 +1,16 @@
+[package]
+name = "dte-tui"
+description = "Terminal Command Center of DEVTEAM ENGINE"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+dte-core = { path = "../core" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true

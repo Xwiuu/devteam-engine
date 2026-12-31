@@ -1,0 +1,29 @@
+# DTE-S01 isolated test environment. Versions and checksums are pinned.
+# Build context is produced by lab/build.sh from the SHAs in docs/dte-s00/evidence/repos.tsv.
+FROM docker.io/library/golang:1.27-trixie AS build
+RUN apt-get update -qq && apt-get install -y -qq libicu-dev >/dev/null
+COPY src/gascity /src/gascity
+RUN cd /src/gascity && go build -o /out/gc ./cmd/gc
+COPY src/agent-orchestrator /src/ao
+RUN cd /src/ao/backend && go build -o /out/ao ./cmd/ao
+
+FROM docker.io/library/node:24-trixie
+RUN apt-get update -qq && apt-get install -y -qq tmux git jq util-linux procps lsof curl ca-certificates \
+    libicu76 python3 python3-venv python3-pytest ncurses-term locales >/dev/null
+COPY --from=build /out/gc /out/ao /usr/local/bin/
+RUN set -eu; cd /tmp; \
+    f() { curl -fsSL -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
+    f herdr https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d; \
+    install -m755 herdr /usr/local/bin/herdr; \
+    f bd.tgz https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_amd64.tar.gz aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d; \
+    mkdir bd && tar xzf bd.tgz -C bd && install -m755 "$(find bd -type f -name bd)" /usr/local/bin/bd; \
+    f dolt.tgz https://github.com/dolthub/dolt/releases/download/v2.6.0/dolt-linux-amd64.tar.gz a8d4c2e2e94b85fd3592cb80748044f846ccfd03d25a536ed1f754baf7da6401; \
+    mkdir dolt && tar xzf dolt.tgz -C dolt && install -m755 "$(find dolt -type f -name dolt)" /usr/local/bin/dolt; rm -rf /tmp/*
+RUN npm install -g --silent @anthropic-ai/claude-code@2.1.351
+COPY src/cao /opt/cao-src
+RUN python3 -m venv /opt/cao && /opt/cao/bin/pip install -q /opt/cao-src && ln -s /opt/cao/bin/cao /opt/cao/bin/cao-server /usr/local/bin/
+RUN useradd -m -s /bin/bash lab
+USER lab
+ENV LANG=C.UTF-8 TERM=xterm-256color DISABLE_AUTOUPDATER=1
+WORKDIR /home/lab
+CMD ["sleep","infinity"]

@@ -1,0 +1,19 @@
+DEVTEAM ENGINE
+Copyright 2026 William Reis
+
+Licensed under the Apache License, Version 2.0: see LICENSE.
+
+The Python part contains only its own code and uses only the standard library. `dte-tui` is linked with open-source Rust
+packages (ratatui, crossterm, serde_json and what they need), the Rust standard library, musl and LLVM libunwind; their licences are in bin/THIRD-PARTY-LICENSES.txt.
+
+The characters and drawings of the Command Center are original.
+
+It runs these programs, installed separately by the user under their own licences and terms:
+  Herdr         terminal backend            Apache-2.0
+  bubblewrap    sandbox                     LGPL-2.0-or-later
+  Git           version control             GPL-2.0-only
+  OpenSSH       optional, `dte remote`      BSD-style
+  GitHub CLI    optional, `dte issue/release`   MIT
+  Claude Code and the other agent CLIs      their providers' terms
+
+The qualification runs used a disposable copy of Toolz (BSD-3-Clause); none of it is distributed here.

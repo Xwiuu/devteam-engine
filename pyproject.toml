@@ -1,0 +1,24 @@
+[project]
+name = "dte"
+dynamic = ["version"]
+description = "A team of coding agents that plans, builds, reviews and judges work in your own repository"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+dte = "dte.cli:main"
+
+[tool.setuptools]
+packages = ["dte"]
+
+[tool.setuptools.dynamic]
+version = {attr = "dte.__version__"}
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
