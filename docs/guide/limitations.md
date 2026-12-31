@@ -50,5 +50,5 @@ If DTE dies in the middle of such a recovery, one try may be counted twice. Whil
 **Time.** The project's own tests run for every new commit, and again without the change to show that new tests fail. A run that passed is not repeated on the same
 commit, so a test that fails only now and then may be seen once instead of twice. With a slow test suite, this is most of the wait.
 
-Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on reboot;
+Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on logout or reboot;
 cost is a list-price estimate from a table dated 2026-12-29.

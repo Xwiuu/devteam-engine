@@ -61,27 +61,33 @@ dte trust                                 # decisão sua: agentes podem trabalha
 dte policy set api_max_usd 0.50           # teto para o projeto inteiro, a preço de tabela
 dte run "Rejeite chaves desconhecidas no arquivo de configuração, com um erro claro"
                                           # muda este checkout para o branch mission/M1
-dte tui                                   # acompanhe; `dte progress` diz o mesmo em texto
+dte tui                                   # acompanhe a equipe
 
+dte progress                              # só faça o merge depois de `[DONE]` e `CTO: GO`
 git diff main...mission/M1                # leia e faça o merge você mesmo
 ```
 
 ## Como funciona
 
 ```mermaid
-flowchart LR
-  you([Você]) -->|uma frase| cto[CTO<br/>especifica]
-  cto --> pe[Principal Engineer<br/>planeja]
-  pe --> dev[Developers<br/>uma worktree cada]
-  dev --> check{Controlador<br/>roda os critérios congelados}
-  check -->|falha| dev
-  check -->|passa| review[Revisão separada]
-  review -->|mudanças| dev
-  review --> gates{DevOps · QA · Security}
-  gates --> go[CTO decide]
-  go -->|GO| branch[(mission/M1)]
-  branch -->|você faz o merge| you
+flowchart TB
+  you([Você escreve uma frase]):::own --> plan[CTO especifica, Principal Engineer planeja]:::model
+  plan --> dev[Developers programam, uma worktree cada]:::model
+  dev --> check{{Controlador roda os critérios congelados}}:::program
+  check -- falha --> dev
+  check -- passa --> review[Outra sessão revisa]:::model
+  review -- pede mudanças --> dev
+  review -- aceita --> branch([Integrado em mission/M1]):::own
+  branch --> gates{{Checagens de DevOps, QA e Security}}:::program
+  gates --> go[CTO decide]:::model
+  go -- NO GO --> plan
+  go -- GO --> merge([Você lê e faz o merge]):::own
+  classDef own fill:#eef2ea,stroke:#0e1310,color:#0e1310
+  classDef model fill:#a9bfae,stroke:#0e1310,color:#0e1310
+  classDef program fill:#0e1310,stroke:#a9bfae,color:#eef2ea
 ```
+
+*Verde é um modelo. Preto é um programa, que roda comandos e lê o resultado.*
 
 Os critérios de aceite são congelados antes do trabalho, fora do alcance dos agentes. Um commit novo começa sem nenhum resultado.
 O estado fica no Git e num registro, então a missão continua mesmo que o controlador seja derrubado. Mais em [Arquitetura](docs/guide/architecture.md) (em inglês).
@@ -91,7 +97,7 @@ O motor escolhe a menor equipe que serve, ou você escolhe com `dte run --mode`:
 | Modo | Desenvolvedores | Quando é escolhido |
 |---|---|---|
 | `solo` | 1 | uma tarefa sem complexidade alta, risco alto ou caminho sensível; sem revisão separada |
-| `pair` | até 2 | várias tarefas, no máximo duas prontas ao mesmo tempo |
+| `pair` | até 2 | uma tarefa que não cabe em `solo`, ou várias com no máximo duas prontas ao mesmo tempo |
 | `elastic` | até 6 | mais de duas tarefas independentes, se a memória permitir |
 | `mission_critical` | até 3 | risco crítico: toda entrega é revisada |
 
@@ -127,10 +133,12 @@ dte policy set api_model haiku            # só esta família; depois use `dte r
 dte policy set memory_max_mib 4096        # por agente; também há limite de processos
 ```
 
+As políticas valem a partir do próximo `dte start`: se o controlador estiver rodando, use `dte stop` antes. O mesmo vale para `--model`.
+
 | Provedor | Estado | Limites |
 |---|---|---|
 | **Claude Code** | o único usado em missões reais | os tetos acima; os limites do seu plano aparecem quando ele os informa |
-| Codex, Kilo, OpenCode, Kimi, Antigravity | adaptadores testados só com substitutos; desligados por padrão; ficam sem rede no sandbox padrão | desenvolvedores e memória, com `dte provider enable`; o consumo deles não é lido |
+| Codex, Kilo, OpenCode, Kimi, Antigravity (`agy`) | adaptadores testados só com substitutos; desligados por padrão; ficam sem rede no sandbox padrão | desenvolvedores e memória, com `dte provider enable`; o consumo deles não é lido |
 | Ollama | detectado, mas não executa tarefas | nenhum |
 
 ## O histórico até aqui

@@ -27,7 +27,7 @@ dte login
 dte doctor
 ```
 The installer needs no root and no network. It writes `~/.local/share/dte` and `~/.local/bin/dte`, and says so if `~/.local/bin` is not on your `PATH`.
-`dte login` runs Claude Code's own `setup-token`. The token is kept in memory, outside the sandbox, so you sign in again after a reboot.
+`dte login` runs Claude Code's own `setup-token`. The token is kept in memory, outside the sandbox, so you sign in again after you log out or reboot.
 
 ## From source
 ```sh
@@ -41,23 +41,28 @@ The controller has to know how to test your project. Two kinds are recognised:
 
 | Found | Tests | Notes |
 |---|---|---|
-| `Cargo.toml` | `cargo test --offline` | dependencies already downloaded; a new test only counts as such in `tests/*.rs` |
+| `Cargo.toml` | `cargo test --offline` | dependencies already downloaded and visible to the sandbox: `dte policy allow-read ~/.cargo/registry`, unless they are vendored; a new test only counts as such in `tests/*.rs` |
 | `pyproject.toml`, `setup.py` or any `.py` | `python3 -m pytest` | `pytest` and your dependencies must be visible to the sandbox |
 
-For anything else, `dte run` stops with `no quality profile fits this repository`. Write a small file outside the repository and load it once:
+For anything else, `dte run` stops with `no quality profile fits this repository`. Your test command has to write a JUnit XML report to `$DTE_REPORT`: exit 0 alone
+is not accepted. Write a small file outside the repository:
 ```json
-{"name": "make", "test": "make test", "tests": ["tests/*"], "checks": [{"id": "build", "run": "make"}]}
+{"name": "make", "test": "make test-junit", "tests": ["tests/*"], "checks": [{"id": "build", "run": "make"}]}
 ```
+Here `make test-junit` stands for whatever runs your tests and writes that report. Then, inside the repository:
 ```sh
 dte profile set ~/make.json
+dte release check QA "make test"              # the final gates need commands of their own
+dte release check DEVOPS "make"               # needed when there is a Makefile, package.json, Dockerfile, go.mod...
 ```
 `test` runs on every commit, `tests` says which files are tests, and each of the `checks` has to exit with 0. Agents and checks have no network, so whatever they need must already be installed.
+Recorded missions used Python and Rust projects only.
 
 ## Beside another version
 ```sh
 ./install.sh --prefix ~/dte3                # then ~/dte3/bin/dte
 ```
-Never run two versions on the same project at once.
+Remove it with `./install.sh --prefix ~/dte3 --uninstall`. Never run two versions on the same project at once.
 
 ## Upgrade and remove
 Stop your projects with `dte stop`, then run the new `install.sh`. To remove, run `./install.sh --uninstall`: the projects' records stay in `~/.local/state/dte`

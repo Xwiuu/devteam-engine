@@ -61,27 +61,33 @@ dte trust                                 # your decision: agents may work here
 dte policy set api_max_usd 0.50           # a ceiling for the whole project, at list price
 dte run "Reject unknown keys in the config file, with a clear error"
                                           # switches this checkout to the branch mission/M1
-dte tui                                   # watch; `dte progress` says the same in text
+dte tui                                   # watch the team
 
+dte progress                              # merge only after `[DONE]` and `CTO: GO`
 git diff main...mission/M1                # read it, then merge it yourself
 ```
 
 ## How it works
 
 ```mermaid
-flowchart LR
-  you([You]) -->|one sentence| cto[CTO<br/>specifies]
-  cto --> pe[Principal Engineer<br/>plans]
-  pe --> dev[Developers<br/>one worktree each]
-  dev --> check{Controller<br/>runs the frozen criteria}
-  check -->|fails| dev
-  check -->|passes| review[Separate review]
-  review -->|changes| dev
-  review --> gates{DevOps · QA · Security}
-  gates --> go[CTO decides]
-  go -->|GO| branch[(mission/M1)]
-  branch -->|you merge| you
+flowchart TB
+  you([You write one sentence]):::own --> plan[CTO specifies, Principal Engineer plans]:::model
+  plan --> dev[Developers build, one worktree each]:::model
+  dev --> check{{Controller runs the frozen criteria}}:::program
+  check -- fails --> dev
+  check -- passes --> review[A separate session reviews]:::model
+  review -- asks for changes --> dev
+  review -- accepts --> branch([Integrated into mission/M1]):::own
+  branch --> gates{{DevOps, QA and Security checks}}:::program
+  gates --> go[CTO decides]:::model
+  go -- NO GO --> plan
+  go -- GO --> merge([You read it and merge]):::own
+  classDef own fill:#eef2ea,stroke:#0e1310,color:#0e1310
+  classDef model fill:#a9bfae,stroke:#0e1310,color:#0e1310
+  classDef program fill:#0e1310,stroke:#a9bfae,color:#eef2ea
 ```
+
+*Green is a model. Black is a program, which runs commands and reads their result.*
 
 Acceptance criteria are frozen before work starts, out of the agents' reach. A new commit starts with no results at all.
 State lives in Git and a ledger, so a mission goes on after the controller is killed. More in [Architecture](docs/guide/architecture.md).
@@ -91,7 +97,7 @@ The engine picks the smallest team that fits, or you choose with `dte run --mode
 | Mode | Developers | When it is picked |
 |---|---|---|
 | `solo` | 1 | one task that is neither complex, risky nor in a sensitive path; no separate review |
-| `pair` | up to 2 | several tasks, at most two of them ready together |
+| `pair` | up to 2 | one task that does not fit `solo`, or several with at most two ready together |
 | `elastic` | up to 6 | more than two independent tasks, if memory allows |
 | `mission_critical` | up to 3 | critical risk: every delivery is reviewed |
 
@@ -127,10 +133,12 @@ dte policy set api_model haiku            # only this family; then use `dte run 
 dte policy set memory_max_mib 4096        # per agent; there is a process limit too
 ```
 
+Policies apply from the next `dte start`: if the controller is running, `dte stop` first. The same goes for `--model`.
+
 | Provider | State | Limits |
 |---|---|---|
 | **Claude Code** | the only one used in real missions | the caps above; your plan's limits are shown when it reports them |
-| Codex, Kilo, OpenCode, Kimi, Antigravity | adapters tested only with stand-ins; off by default; they have no network in the default sandbox | workers and memory, with `dte provider enable`; their usage is not read |
+| Codex, Kilo, OpenCode, Kimi, Antigravity (`agy`) | adapters tested only with stand-ins; off by default; they have no network in the default sandbox | workers and memory, with `dte provider enable`; their usage is not read |
 | Ollama | detected, but cannot run tasks | none |
 
 ## The record so far

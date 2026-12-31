@@ -9,7 +9,7 @@ Start with `dte doctor`. It changes nothing and calls no provider. Inside a repo
 | `herdr version` fails | only Herdr 0.9.x is supported |
 | `bubblewrap cannot confine workers` | install bubblewrap; on Ubuntu, see [user namespaces](installation.md#requirements) |
 | `no user systemd scopes for memory/process limits` | log in to a normal session with user systemd; in containers and some remote shells there is none |
-| `model credential: ... dte login` | sign in; the token does not survive a reboot |
+| `model credential: ... dte login` | sign in; the token does not survive a logout or a reboot |
 | `Herdr's Claude integration is installed` | `herdr integration uninstall claude`: it would resume sessions behind the controller's back |
 | `without the Command Center` | [build it from source](installation.md#from-source) and install again |
 
@@ -18,13 +18,13 @@ Start with `dte doctor`. It changes nothing and calls no provider. Inside a repo
 |---|---|
 | The first `dte run` stops and asks for trust | read the repository, then `dte trust` and run it again |
 | `no quality profile fits this repository` | [say how to test it](installation.md#your-repository) |
-| `dte run` refuses to begin | commit your changes; the mission starts from a commit |
+| `dte run` refuses to begin | commit or ignore everything, untracked files included; the mission starts from a commit |
 | Calls are refused after `api_model` was set | the model in use has to match it: `dte stop`, then `dte start --model haiku` |
 | The mission is `BLOCKED` | `dte progress` gives the cause; fix it, then `dte retry` |
 | It asks you something | `dte answer "..."` |
 | A provider is down | `dte status` says why and for how long; after fixing it, `dte provider reset claude` |
-| A cap was reached | raise it on purpose, for example `dte policy set api_max_usd 1` |
-| The machine or the controller died | `dte start` continues from the record |
+| A cap was reached | raise it on purpose, for example `dte policy set api_max_usd 1`; then `dte stop`, `dte start` and `dte provider reset claude`. If the mission is `BLOCKED`, also `dte retry` |
+| The machine or the controller died | after a reboot, `dte login` first; then `dte start` continues from the record. If you started without the token: `dte login`, then `dte provider reset claude` |
 | Nothing moves for a long time | the project's own tests run for every commit; `dte status` shows what each task waits for |
 
 ## Command Center

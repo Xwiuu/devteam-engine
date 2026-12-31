@@ -15,4 +15,4 @@ body:
     attributes: { label: Output of dte doctor, description: "Read it first: it names the folder of your project.", render: text }
   - type: textarea
     id: notes
-    attributes: { label: Anything you had to do, or that surprised you }
+    attributes: { label: "Anything you had to do, or that surprised you" }

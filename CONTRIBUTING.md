@@ -11,7 +11,7 @@ Open an issue before writing anything larger. The labels [`good first issue`](ht
 Contributions are accepted under the [Apache License 2.0](LICENSE), as its section 5 says, and everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Set up
-Python 3.11+ with `pytest`, Git, bubblewrap, `sshd` (for the remote tests) and Rust 1.88+. No Python package is needed at run time.
+Python 3.11+ with `pytest`, Git, bubblewrap, `sshd` (for the remote tests), Rust 1.88+ with `clippy` and `rustfmt`, and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). No Python package is needed at run time.
 ```sh
 (cd rust && cargo build --release)
 tests/run.sh                          # unit tests, in parallel; SLOW=1 lists the slowest parts
@@ -19,7 +19,8 @@ tests/run.sh                          # unit tests, in parallel; SLOW=1 lists th
 tests/integration/run.sh              # real Herdr in containers, simulated agents; needs podman; see below
 ```
 No test calls a real model, so none of this costs you anything. The integration suite starts from a base image, `localhost/dte-s01`, that is not published yet:
-for now only the maintainer can run it. Comments that cite `docs/dte-s*`, `docs/bench` or `lab/` refer to internal records that are not published either.
+for now only the maintainer can run it. Comments that cite `docs/dte-s*` or `docs/bench` refer to internal records that are not published.
+`lab/` holds the container files, but not the sources that the base image is built from.
 [Architecture](docs/guide/architecture.md) says where each concern lives. The images of the README are drawn by `site/tools/github.mjs`, on the branch `web-02`.
 
 ## Rules
