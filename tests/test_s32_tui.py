@@ -11,10 +11,12 @@ pytestmark = pytest.mark.skipif(not BUILT.exists(), reason="the Command Center i
 
 def test_an_empty_folder_becomes_a_project_from_the_screen(screen, tmp_path):
     here, base = tmp_path / "new-app", tmp_path / "state"
-    here.mkdir()
+    here.mkdir(); (tmp_path / "bin").mkdir()
+    for name in ("claude", "herdr"):                                       # installed here, whatever this machine has
+        (tmp_path / "bin" / name).write_text("#!/bin/sh\necho 1.0\n"); (tmp_path / "bin" / name).chmod(0o755)
     git = {f"GIT_{who}_{what}": "t@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
     s = screen("--repo", here, env={"DTE_COMMAND": json.dumps([sys.executable, "-P", "-m", "dte"]), "PYTHONPATH": str(ROOT),
-                                    "XDG_STATE_HOME": str(base), **git})
+                                    "XDG_STATE_HOME": str(base), "PATH": f"{tmp_path}/bin:{os.environ['PATH']}", **git})
     s.until("is not a Git repository")
     # each step done moves the selection to the next one, and a selected row is drawn again whole
     s.send("\r"); s.until("Trust", 20)                                     # creating it makes the first commit too
