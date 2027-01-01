@@ -3,8 +3,8 @@ usage: python tools/tui.py DIR_WITH_RECORDINGS      Two frames a second; equal r
 import json, sys
 from pathlib import Path
 src, out = Path(sys.argv[1]), Path(__file__).resolve().parents[1] / "public/data"
-TITLES = {"1": "Overview", "2": "Agents", "3": "Tasks", "4": "Usage", "5": "Research", "6": "Metrics"}
-for name, prefix, keys in (("wide", "w", "123456"), ("narrow", "n", "134")):
+TITLES = {"1": "Overview", "2": "Agents", "3": "Tasks", "4": "Usage", "5": "Research", "6": "Metrics", "8": "Team"}
+for name, prefix, keys in (("wide", "w", "1234568"), ("narrow", "n", "134")):
     styles, rows, screens = {}, {}, {}
     for k in keys:
         rec, frames, i = json.loads((src / f"cap-{prefix}{k}.json").read_text()), [], 0

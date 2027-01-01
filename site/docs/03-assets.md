@@ -20,7 +20,7 @@ Referências consultadas, só como estudo; nenhum código, layout ou recurso foi
 | `dte-terminal.woff2` | Recorte de Adwaita Mono, renomeado, com um envelope (✉) desenhado para este site | SIL OFL 1.1, `OFL-Adwaita-Mono.txt` |
 
 ## Command Center
-`public/data/tui-*.json` são gravações do binário publicado na 3.0.0rc10 rodando `dte tui --demo` (`tools/record.py`, depois `tools/tui.py`). A simulação e seus números vêm do próprio programa. Só as cores do terminal foram trocadas pelas do site.
+`public/data/tui-*.json` são gravações do binário publicado na 3.1.0rc1 rodando `dte tui --demo` (`tools/record.py`, depois `tools/tui.py`). A simulação e seus números vêm do próprio programa. Só as cores do terminal foram trocadas pelas do site.
 
 ## Bibliotecas
 | Pacote | Licença |

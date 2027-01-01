@@ -50,7 +50,7 @@ const clear = () => fs.readdirSync(tmp).filter((f) => f.startsWith('f')).forEach
   const r = JSON.parse(fs.readFileSync('public/data/tui-wide.json', 'utf8')), fs_ = 13, W = Math.ceil(r.cols * fs_ * .6) + 24, H = Math.ceil(r.lines * fs_ * 1.22) + 24;
   const p = await b.newPage({ viewport: { width: W, height: H } }); await p.setContent(`<style>${CSS}body{background:#000;padding:12px}pre{font:${fs_}px/1.22 T;color:#d8ded7}</style><pre></pre>`); await p.evaluate(() => document.fonts.load('13px T'));
   const w = await p.evaluate(() => { const s = document.createElement('span'); s.textContent = '0'.repeat(100); document.querySelector('pre').append(s); return s.getBoundingClientRect().width / 100; }); await p.setViewportSize({ width: Math.ceil(w * r.cols) + 24, height: H });
-  const show = [['1', 26, 46], ['2', 46, 56], ['3', 56, 66], ['4', 66, 74], ['1', 74, 116], ['1', 10, 26]]; let n = 0;
+  const show = [['1', 26, 46], ['2', 46, 56], ['3', 56, 66], ['4', 66, 74], ['8', 74, 82], ['1', 82, 116], ['1', 10, 26]]; let n = 0;
   for (const [s, a, z] of show) for (let f = a; f < z; f++) { await p.evaluate((h) => { document.querySelector('pre').innerHTML = h; }, frameRows(r, s, f).map((i) => rowHtml(r, i)).join('\n')); await p.screenshot({ path: `${tmp}/f${String(n++).padStart(4, '0')}.png` }); }
   await p.close(); gif('demo.gif', 4, 24);
 }
