@@ -8,6 +8,11 @@ from .gitio import git, GitError
 class ProjectError(Exception): pass
 
 
+def base():
+    """Where the state of every project of this computer is."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state").resolve() / "dte"
+
+
 @dataclass(frozen=True)
 class Project:
     repo: Path
@@ -26,8 +31,7 @@ class Project:
             raise ProjectError(f"{start} is not a git repository") from None
         slug = re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-")[:20] or "repo"
         pid = f"{slug}-{hashlib.sha256(str(repo).encode()).hexdigest()[:8]}"
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        return Project(repo, base.resolve() / "dte" / pid, pid)
+        return Project(repo, base() / pid, pid)
 
     def roots(self):
         return sorted(git(self.repo, "rev-list", "--max-parents=0", "HEAD").split())

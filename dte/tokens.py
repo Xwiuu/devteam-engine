@@ -29,10 +29,10 @@ def figures(entry):
         + f" [{entry['status']}]"
 
 
-def sessions(t):
+def sessions(t, seats={}):
     """[(agent, provider, session)] of everything that worked on one task."""
     out = [("WORKER", e["provider"], e["session"]) for e in t.get("executions", [])]
-    out += [("PRINCIPAL_ENGINEER", "claude", s) for s in t.get("review_sessions", [])]
+    out += [("PRINCIPAL_ENGINEER", seats.get(s, {}).get("provider", "claude"), s) for s in t.get("review_sessions", [])]
     return list(dict.fromkeys(out))
 
 
@@ -41,20 +41,22 @@ def account(data, adapters):
     def add(kind, name, entry):
         groups[kind].setdefault(name, []).append(entry)
     for tid, t in data["tasks"].items():
-        for agent, provider, sid in sessions(t):
+        for agent, provider, sid in sessions(t, data.get("seats", {})):
             entry = session(adapters.get(provider), sid)
             for kind, name in (("tasks", tid), ("agents", agent), ("sprints", t.get("sprint") or "-"),
                                ("providers", provider)):
                 add(kind, name, entry)
     asked = data.get("consultations", [])                 # the CTO and the PE of a mission
     for c in asked:
-        entry = session(adapters.get("claude"), c["session"])
-        for kind, name in (("agents", f"{c['unit']} {c['phase'].lower()}"), ("sprints", c["mission"]), ("providers", "claude")):
+        provider = c.get("provider", "claude")
+        entry = session(adapters.get(provider), c["session"])
+        for kind, name in (("agents", f"{c['unit']} {c['phase'].lower()}"), ("sprints", c["mission"]), ("providers", provider)):
             add(kind, name, entry)
     for role, sid in data.get("roles", {}).items():       # current permanent panes (idle ones included)
         if any(c["session"] == sid for c in asked):
             continue
-        entry = session(adapters.get("claude"), sid)
+        provider = data.get("seats", {}).get(sid, {}).get("provider", "claude")
+        entry = session(adapters.get(provider), sid)
         add("agents", f"role {role}", entry)
-        add("providers", "claude", entry)
+        add("providers", provider, entry)
     return {kind: {name: total(entries) for name, entries in found.items()} for kind, found in groups.items()}

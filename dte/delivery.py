@@ -218,6 +218,25 @@ def _run_command(checkout, criteria, wrap, timeout, owner, given=None):
         return code, output, raw, counts
 
 
+def count_tests(p, sha, profile, wrap, timeout=900):
+    """(exit code, tests executed) of the project's own test command on a fresh checkout of `sha`; no report counts none."""
+    checkout = p.state / "verify" / "count"
+    drop_worktree(p.repo, checkout)
+    checkout.parent.mkdir(parents=True, exist_ok=True)
+    git(p.repo, "worktree", "add", "-q", "--detach", str(checkout), sha)
+    try:
+        with tempfile.TemporaryDirectory(prefix="dte-report-") as out:
+            report = Path(out) / "report.xml"
+            env = {"DTE_CRITERIA": str(Path(__file__).parent), "DTE_REPORT": str(report), "PYTHONDONTWRITEBYTECODE": "1"}
+            code, _ = run_acceptance(profile["test"], checkout, env, wrap, timeout, p.id, [out])
+            try:
+                return code, read_report(report, 0)["tests"]
+            except Refused:
+                return code, 0
+    finally:
+        drop_worktree(p.repo, checkout)
+
+
 def _listed(raw):
     try:
         return quality.cases(raw) if raw and b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw else {}

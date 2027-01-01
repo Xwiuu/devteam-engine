@@ -1,4 +1,4 @@
-//! Figures for people. None is "-": not measured.
+//! Figures for people. None is "N/A": not measured.
 pub fn count(n: u64) -> String {
     match n {
         0..=9_999 => n.to_string(),
@@ -8,7 +8,7 @@ pub fn count(n: u64) -> String {
 }
 
 pub fn or_dash<T>(v: Option<T>, f: impl Fn(T) -> String) -> String {
-    v.map_or("-".into(), f)
+    v.map_or("N/A".into(), f)
 }
 
 pub fn span(s: f64) -> String {

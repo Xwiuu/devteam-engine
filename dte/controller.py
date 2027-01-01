@@ -8,9 +8,9 @@ PROCESS_STATE   agent trees naming the session: 0 absent, 1 alive, 2+ duplicate 
 TERMINAL_STATE  what the runtime sees on screen: only ever raises attention
 The controller never types into a pane: work and feedback travel in launch arguments.
 """
-import json, os, re, shlex, time, uuid
+import copy, json, os, re, shlex, time, uuid
 from pathlib import Path
-from . import adaptive, mission, modes, context, delivery, failure, procs, providers, quality, resources, review, router, scheduler, skills, tokens
+from . import adaptive, identity, mission, modes, context, delivery, failure, procs, providers, quality, resources, review, router, scheduler, skills, tokens
 from .checkpoint import Checkpoints, integrated
 from .gitio import git, pinned, drop_worktree, GitError
 from .memory import learn, recall
@@ -29,7 +29,7 @@ RETRYING = 60                                    # after an error was given as t
 BLOCKING = (failure.QUOTA_EXHAUSTED, failure.AUTH_REQUIRED, failure.PROJECT_LIMIT)     # last until a person resets the provider
 OPERATOR = "OPERATOR"                        # a provider switch ordered by a person, not a failure
 BUDGET = "BUDGET"                            # nor is a provider that used up the budget the owner gave it
-ORDERED = (OPERATOR, BUDGET)                 # switches that do not mark the source down
+ORDERED = (OPERATOR, BUDGET, failure.CONTEXT_EXHAUSTED, failure.PROCESS_CRASHED)      # switches that do not mark the source down
 PACKAGE = Path(__file__).resolve().parents[1]
 
 
@@ -45,7 +45,8 @@ def memory():
 class Controller:
     def __init__(self, project, store, runtime, agent, processes=None, max_workers=3, stall_s=900,
                  clock=time.time, memory=memory, wrap=lambda argv, rw: argv, budget=context.BUDGET, reviewer="pe",
-                 adapters=None, registry=None, cpu=lambda: None, budgets=lambda: {}, trusted=lambda: True, planner=None, adapts=lambda: adaptive.DEFAULTS):
+                 adapters=None, registry=None, cpu=lambda: None, budgets=lambda: {}, trusted=lambda: True, planner=None, adapts=lambda: adaptive.DEFAULTS,
+                 team=lambda role: []):
         self.p, self.store, self.runtime, self.agent, self.procs = project, store, runtime, agent, processes or Processes()
         self.max_workers, self.stall_s = resources.check_max(max_workers), stall_s
         self.clock, self.memory, self.wrap, self.budget = clock, memory, wrap, budget
@@ -56,7 +57,7 @@ class Controller:
         self._panes = None                      # one listing per pass, dropped when the controller changes a pane
         self.checkpoints, self.skills = Checkpoints(project.state, project.id), None
         self.records, self.reviewer = Records(project.state), reviewer
-        # permanent roles and the reviewer always use `agent`; workers use whichever provider the router picks
+        self.team = team                # the owner's seats for a role (team.py); none: `agent` in every role, and the router for workers
         self.adapters = adapters or {"claude": agent}
         self.registry = registry or (lambda: {"claude": {"authorized": True, "priority": 0}})
 
@@ -119,6 +120,54 @@ class Controller:
     def adapter(self, t):
         return self.adapters[t.get("provider") or "claude"]
 
+    def staff(self, role, needs=frozenset({"review"}), take=False):
+        """(seat, why) of who answers for a role now: the first choice, or the first substitute that may. (None, why) when nobody can."""
+        seats, down = self.team(role), self.down()
+        if not seats:
+            kind = down.get("claude")
+            return (None, f"claude is down ({kind})") if kind else ({"provider": "claude", "model": None}, "")
+        config, why, able = self.registry(), {}, []
+        for s in seats:
+            a = self.adapters[s["provider"]]
+            one = router.Candidate(a.name, config[a.name], a.capabilities, *a.availability())
+            if refused := s["refused"] or router.refusal(one, needs, down):
+                why[a.name] = refused
+            else:
+                able.append(s)
+        said = "; ".join(f"{n}: {w}" for n, w in why.items())
+        avoid = self.store.load().get("avoid", {})
+        chosen = next((s for s in able if s["provider"] != avoid.get(role)), None) or next(iter(able), None)
+        if take and chosen:
+            if role in avoid:
+                self.store.meta(avoid={r: n for r, n in avoid.items() if r != role})
+            if chosen is not seats[0]:
+                self.store.event("project", "fallback", f"{role}: {seats[0]['provider']} -> {chosen['provider']}: {said or 'its last session failed'}"[:300])
+        return chosen, said
+
+    def seat(self, session, role, seat):
+        """Write who sits in a session before it starts: everything asked about it later goes to that provider."""
+        seats = self.store.load().get("seats", {})
+        self.store.meta(seats={**seats, session: {"role": role, "provider": seat["provider"], "model": seat["model"] or self.adapters[seat["provider"]].model}})
+
+    def provider_of(self, session):
+        return self.store.load().get("seats", {}).get(session, {}).get("provider", "claude")
+
+    def seated(self, session):
+        """The adapter, on the right model, of a permanent role, a review or a consultation."""
+        s = self.store.load().get("seats", {}).get(session)
+        if not s:
+            return self.agent
+        agent = self.adapters[s["provider"]]
+        if s["model"] and s["model"] != agent.model:
+            agent = copy.copy(agent)
+            agent.model = s["model"]
+        return agent
+
+    def avoid(self, session):
+        """This session ended badly through nobody's known fault: the next one for its role is a substitute's, if there is one."""
+        if s := self.store.load().get("seats", {}).get(session):
+            self.store.meta(avoid={**self.store.load().get("avoid", {}), s["role"]: s["provider"]})
+
     def down(self):
         return {n: d["class"] for n, d in self.store.load().get("down", {}).items()
                 if d["until"] is None or d["until"] > self.clock()}
@@ -145,6 +194,15 @@ class Controller:
     def choose(self, tid, t, exclude=(), failover=False):
         """(provider or None, why the others were refused)."""
         config, tasks = self.registry(), self.tasks()
+        if seats := self.team("DEVELOPERS"):               # the owner's list, in its order, and nobody else
+            refused = {s["provider"]: s["refused"] for s in seats if s["refused"]}
+            config = {s["provider"]: {**config[s["provider"]], "priority": i, "fallback_rank": i}
+                      for i, s in enumerate(seats) if not s["refused"]}
+            chosen, why = self._routed(config, tasks, tid, t, exclude, failover)
+            return chosen, {**refused, **why}
+        return self._routed(config, tasks, tid, t, exclude, failover)
+
+    def _routed(self, config, tasks, tid, t, exclude, failover):
         candidates = [router.Candidate(n, cfg, a.capabilities, *a.availability())
                       for n, cfg in config.items() if (a := self.adapters.get(n))]
         running, used = {}, {}
@@ -169,11 +227,14 @@ class Controller:
 
     def model_for(self, tid, t, provider):
         """The rung of the owner's ladder this execution runs on, and why; (None, "") uses the configured model."""
-        if provider != "claude":
-            return None, ""
+        own = next((s["model"] for s in self.team("DEVELOPERS") if s["provider"] == provider), None)
+        given = (own, "the team") if own else (None, "")
+        if provider != "claude" or not self.adapts()["ladder"]:
+            return given
         m = mission.load(self.p.state) if self.planner else None
         others = {i: x for i, x in self.tasks().items() if i != tid}
-        return adaptive.choose(t, self.adapts()["ladder"], others, (m or {}).get("assessment"))
+        model, why = adaptive.choose(t, self.adapts()["ladder"], others, (m or {}).get("assessment"))
+        return (model, why) if model else given
 
     def ceiling(self):
         """The owner's ceiling, lowered by the mode of the mission in progress."""
@@ -214,7 +275,7 @@ class Controller:
             else:
                 tasks = [t] if scope == "task" else [x for x in self.tasks().values()
                                                       if x.get("sprint", "") == t.get("sprint", "")]
-                counted = [(p, s) for x in tasks for _, p, s in tokens.sessions(x)]
+                counted = [(p, s) for x in tasks for _, p, s in tokens.sessions(x, self.store.load().get("seats", {}))]
             used = sum((tokens.session(self.adapters.get(p), s)[1] or {}).get("output_tokens", 0) for p, s in counted)
             if used >= limit:
                 return f"{scope} budget exhausted ({used}/{limit} output tokens)"
@@ -242,8 +303,8 @@ class Controller:
             if t["task"] == "RUNNING":
                 try:
                     self.check(tid, t)
-                except (GitError, OSError, RuntimeError, ValueError) as e:
-                    self.store.update(tid, attention=str(e)[:300])
+                except Exception as e:              # whatever one task does, the others are still supervised
+                    self.store.update(tid, attention=(str(e) or type(e).__name__)[:300])
         self.dispatch()
         self.record()
 
@@ -280,9 +341,20 @@ class Controller:
             if len(recent) >= ROLE_STARTS:
                 failing.append(role)
                 continue
+            seat, _ = self.staff(identity.canonical(role), {"interactive"})
+            if not seat and not self.team(identity.canonical(role)):
+                seat = {"provider": "claude", "model": None}        # an idle pane asks nothing of a provider that is down
+            if not seat:
+                failing.append(role)
+                continue
             starts[role] = [*recent, self.clock()]
             self.store.meta(role_starts=starts)
-            argv = self.agent.role(sid, role, self.agent.has_session(sid))
+            if self.team(identity.canonical(role)):
+                self.seat(sid, identity.canonical(role), seat)
+            elif sid in (kept := self.store.load().get("seats", {})):         # of a team that is gone: nobody chose that provider now
+                self.store.meta(seats={s: x for s, x in kept.items() if s != sid})
+            agent = self.seated(sid)
+            argv = agent.role(sid, role, agent.has_session(sid))
             if getattr(self.wrap, "confines_roles", False):
                 argv = self.wrap(argv, [])
             try:
@@ -593,7 +665,7 @@ class Controller:
             t = dict(t, progress_at=now)
         stalled = now - t["progress_at"] > self.stall_s
         kind = agent.failure(t["session"], t.get("started_at", 0))
-        if kind in BLOCKING or (kind == failure.PROVIDER_UNAVAILABLE and stalled):
+        if kind in BLOCKING or (kind == failure.PROVIDER_UNAVAILABLE and stalled) or kind == failure.CONTEXT_EXHAUSTED:
             return self.failover(tid, t, kind)
         if kind and agent.ended(t["session"], t.get("started_at", 0)):      # idle at its prompt for ever
             if left := self.stop_unit(unit, agent):
@@ -678,6 +750,8 @@ class Controller:
         if t.get("failovers", 0) >= self.budgets().get("max_failovers", MAX_FAILOVERS):
             return self.store.update(tid, failure=kind, attention=f"{kind}: failover limit reached")
         target, why = self.choose(tid, t, exclude={source}, failover=True)
+        if not target and kind == failure.CONTEXT_EXHAUSTED:
+            target = source                     # a new conversation, rebuilt from the records, is short again
         if not target:
             return self.store.update(tid, failure=kind, attention=f"{kind}: no provider to fail over to "
                                      f"({'; '.join(f'{n}: {w}' for n, w in why.items()) or 'none configured'})")
@@ -694,6 +768,9 @@ class Controller:
                                     "branch_tip": tip})
         if kind not in ORDERED:
             self.outcome(source, "failed")
+        if kind == failure.PROCESS_CRASHED:
+            self.store.update(tid, crashes=0)
+        self.store.event(tid, "fallback", f"{source} -> {target}: {kind}")
         self.store.update(tid, provider=target, session=str(uuid.uuid4()), failovers=t.get("failovers", 0) + 1,
                           failure=kind, wait_until=None, parked=True)       # if the launch fails: not its crash
         self.record()
@@ -708,7 +785,7 @@ class Controller:
             self.store.update(tid, wait_until=None, waits=t.get("waits", 0) + 1, parked=True)
             parked, t = True, self.tasks()[tid]
         kind = None if parked else agent.failure(t["session"], t.get("started_at", 0))
-        if kind in BLOCKING:
+        if kind in BLOCKING or kind == failure.CONTEXT_EXHAUSTED:
             return self.failover(tid, t, kind)
         if self.cut(kind, t["session"]):
             kind, parked = None, True
@@ -725,6 +802,9 @@ class Controller:
             return self.store.update(tid, failure=kind, wait_until=self.clock() + COOLDOWN[kind],
                                      attention=f"{kind}: waiting before resuming on {source}")
         if not parked and t["crashes"] >= self.budgets().get("max_crashes", MAX_CRASHES):
+            if self.team("DEVELOPERS") and t.get("failovers", 0) < self.budgets().get("max_failovers", MAX_FAILOVERS) \
+                    and self.choose(tid, t, {source}, True)[0]:
+                return self.failover(tid, t, failure.PROCESS_CRASHED)
             return self.store.update(tid, stuck="operator", attention="worker kept dying without a handoff")
         if not self.registry().get(source, {}).get("authorized"):
             if parked:                        # stopped on purpose and the provider disabled: that is the order
@@ -837,7 +917,7 @@ class Controller:
             return self.rework(tid, t)
         if t["review"] == "BLOCKED" and t.get("review_blocked") == "provider":
             # it resumes by itself once the reviewer is back, or when a person has written the verdict
-            if "claude" in self.down() and read_regular(self.review_dir(tid, t) / "verdict.json") is None:
+            if not self.staff("REVIEWER")[0] and read_regular(self.review_dir(tid, t) / "verdict.json") is None:
                 return
             self.store.update(tid, review="PENDING", review_blocked="", attention="")
             t = self.tasks()[tid]
@@ -869,6 +949,7 @@ class Controller:
             if self.silent("PE", sessions["PE"], t.get("review_at", 0)):
                 if t.get("reminded") != sessions["PE"]:
                     return self.ask_review(tid, t, directory, sessions["PE"], resume=True)
+                self.avoid(sessions["PE"])
                 self.retire_reviewer()                      # it was told once: the next pass asks a fresh one
             elif blocked or stalled:
                 self.store.update(tid, attention="reviewer is waiting for a person" if blocked else "review stalled")
@@ -876,12 +957,17 @@ class Controller:
         if t.get("review_attempts", 0) >= MAX_REVIEW_ATTEMPTS:
             self.retire_reviewer()
             return self.block(tid, "BLOCKED", "the reviewer ended without a verdict", "operator")
+        if data.get("reviewing") == tid:                    # its process ended without a verdict
+            self.avoid(sessions["PE"])
         ok, reason = resources.admit(0, 1, *self.memory())
         if not ok:
             return self.store.update(tid, attention=f"review not started: {reason}")
         if left := self.stop_unit("PE"):
             return self.store.update(tid, attention=f"process will not die: {[p.pid for p in left]}")
-        self.store.meta(reviewing=tid, roles={**sessions, "PE": (session := str(uuid.uuid4()))})          # write-ahead, as for workers
+        session = str(uuid.uuid4())
+        if self.team("REVIEWER"):
+            self.seat(session, "REVIEWER", self.staff("REVIEWER", take=True)[0])
+        self.store.meta(reviewing=tid, roles={**sessions, "PE": session})          # write-ahead, as for workers
         self.store.update(tid, review_attempts=t.get("review_attempts", 0) + 1, review_sessions=[*t.get("review_sessions", []), session])
         self.ask_review(tid, t, directory, session)
 
@@ -893,7 +979,7 @@ class Controller:
                                 [f"{n}: {x}" for n, g in (t.get("quality") or {}).get("gates", {}).items() for x in g["limits"]],
                                 modes.sensitive(t["scope"]))
         self.store.update(tid, review_at=self.clock(), attention="", **({"reminded": session} if resume else {}))
-        argv = self.agent.reviewer(session, prompt, **({"resume": True} if resume else {}))
+        argv = self.seated(session).reviewer(session, prompt, **({"resume": True} if resume else {}))
         self.launch("PE", "top", self.wrap(argv, [directory]), self.p.repo, session)
         self.apply_verdict(tid, self.tasks()[tid], directory)
 
@@ -913,39 +999,41 @@ class Controller:
 
     def silent(self, unit, session, since):
         """It ended its turn, waits for nothing and wrote nothing: seen when the CLI summarised the conversation (docs/bench/06)."""
-        said = self.agent.finished_at(session)
+        said = self.seated(session).finished_at(session)
         return bool(said and said > since and self.clock() - said > SILENT and not self.procs.snapshot().busy(self.p.id, unit, session))
 
     def cut(self, kind, session):
         return kind == failure.NETWORK_ERROR and session not in self.opened
 
     def provider_failed(self, session, since, alive):
-        """Whether a review or a consultation stopped because of Claude, which is then marked down, or because the controller
-        it talked through died, which says nothing about Claude. While its process lives, the CLI may still be retrying."""
-        kind = self.agent.failure(session, since)
+        """Whether a review or a consultation stopped because of its provider, which is then marked down, or because the controller
+        it talked through died, which says nothing about the provider. While its process lives, the CLI may still be retrying."""
+        agent = self.seated(session)
+        kind = agent.failure(session, since)
         if self.cut(kind, session):
             return True
-        said = self.agent.failed_at(session)
+        said = agent.failed_at(session)
         patient = self.clock() - said > RETRYING if said else self.clock() - since > self.stall_s
         if kind in BLOCKING or (kind in COOLDOWN and (not alive or patient)):
-            self.mark_down("claude", kind)
+            self.mark_down(self.provider_of(session), kind)
             return True
         return False
 
     def reviewer_down(self, tid, t):
-        """The Principal Engineer is never substituted: the delivery is kept and the review is BLOCKED."""
+        """Nobody reviews but who the owner named: with none of them available the delivery is kept and the review is BLOCKED."""
         data = self.store.load()
         if data.get("reviewing") == tid:
             session = data["roles"]["PE"]
-            if self.provider_failed(session, t.get("review_at", 0), bool(self.procs.snapshot().agents(self.p.id, "PE", session))) \
-                    and "claude" not in self.down():
+            failed = self.provider_failed(session, t.get("review_at", 0), bool(self.procs.snapshot().agents(self.p.id, "PE", session)))
+            if (failed and self.provider_of(session) not in self.down()) or (self.provider_of(session) in self.down() and self.staff("REVIEWER")[0]):
                 self.retire_reviewer()                      # not its fault: it is asked again and no attempt is used up
                 self.store.update(tid, review_attempts=max(0, t.get("review_attempts", 0) - 1))
-        if not (kind := self.down().get("claude")):
+        seat, said = self.staff("REVIEWER")
+        if seat:
             return False
         if data.get("reviewing") == tid:
             self.retire_reviewer()
-        why = f"review BLOCKED: claude is down ({kind}); `dte provider reset claude` or `dte review`"
+        why = f"review BLOCKED: {said}; `dte provider reset {'NAME' if self.team('REVIEWER') else 'claude'}` or `dte review`"
         self.store.update(tid, review="BLOCKED", review_blocked="provider", review_attempts=0, attention=why)
         self.records.handoff("PRINCIPAL_ENGINEER", "CTO", tid, "BLOCKED", t.get("candidate", ""), "",
                              "resume the review", why)
@@ -994,7 +1082,7 @@ class Controller:
         session = self.store.load().get("roles", {}).get("PE", "")
         defects = [] if decision == "ACCEPTED" else verdict.get("defects") or [quality.defect(
             "review", verdict["note"], "major", "the next review of the corrected change")]
-        limits = [] if person or "claude" not in {e["provider"] for e in t.get("executions", [])} else [
+        limits = [] if person or self.provider_of((t.get("review_sessions") or [session])[-1]) not in {e["provider"] for e in t.get("executions", [])} else [
             "author and reviewer use the same provider: separate roles and sessions, not independent review"]
         state = {"ACCEPTED": quality.PASS, "BLOCKED": quality.BLOCKED}.get(decision, quality.FAIL)
         record = t.get("quality") or {"sha": sha, "gates": quality.empty(sha)}

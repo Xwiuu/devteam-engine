@@ -228,8 +228,8 @@ def test_an_item_is_not_withdrawn_without_the_owners_item_it_contradicts(team, b
 
 def test_a_mission_too_long_to_be_kept_whole_is_refused(team):
     m = mission.load(team["p"].state); m["phase"] = "DONE"; mission.save(team["p"].state, m)
-    with pytest.raises(ValueError, match="4000"):
-        mission.submit(team["p"], team["s"], "x" * 4001)
+    with pytest.raises(ValueError, match=f"at most {mission.MAX_TEXT}"):
+        mission.submit(team["p"], team["s"], "x" * (mission.MAX_TEXT + 1))
 
 
 def test_what_the_reviewer_only_remarked_reaches_the_final_decision(env):

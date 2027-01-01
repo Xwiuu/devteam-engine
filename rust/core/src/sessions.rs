@@ -11,11 +11,14 @@ const LINE: usize = 2 << 20;
 /// No conversation is this large. The agent can write the file, so what is read and kept from it has a ceiling.
 const TRANSCRIPT: u64 = 128 << 20;
 const MESSAGES: usize = 100_000;
+/// Providers that run headless; `dte/agent_run.py` keeps one record for each of their sessions.
+const HEADLESS: [&str; 5] = ["codex", "agy", "opencode", "kilo", "kimi"];
 const TOO_LARGE: &str = "transcript too large";
 
 /// One window of a limit, as reported and when.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limit {
+    pub provider: String,
     pub name: String,
     pub used_percent: f64,
     pub resets_at: Option<f64>,
@@ -25,14 +28,22 @@ pub struct Limit {
 
 #[derive(Clone, Debug, Default)]
 pub struct Session {
+    /// Who ran it: `claude`, or the provider whose record this is.
+    pub provider: String,
+    /// RUNNING, FINISHED or FAILED for a headless provider; empty for Claude, whose transcript does not say.
+    pub state: String,
+    pub error: String,
     pub model: String,
     /// Tokens of the last prompt: what the conversation occupies now.
     pub context: Option<u64>,
     pub window: Option<u64>,
     pub context_percent: Option<f64>,
     pub total: Usage,
+    /// Did anybody report tokens? If not, `total` says nothing.
+    pub counted: bool,
     pub responses: usize,
-    pub usd: f64,
+    /// None: nobody reported a cost and no public price is known here.
+    pub usd: Option<f64>,
     pub tools: Vec<(String, usize)>,
     pub last_tool: String,
     pub limits: Vec<Limit>,
@@ -149,7 +160,7 @@ impl Sessions {
         for (path, t) in paths.iter().zip(transcripts.iter_mut()) {
             t.follow(path);
         }
-        let mut s = Session::default();
+        let mut s = Session { provider: "claude".into(), ..Default::default() };
         for t in transcripts.iter() {
             s.responses += t.messages.len();
             for (model, u) in t.messages.values() {
@@ -157,7 +168,7 @@ impl Sessions {
                 s.total.output += u.output;
                 s.total.cache_write += u.cache_write;
                 s.total.cache_read += u.cache_read;
-                s.usd += cost(model, u);
+                s.usd = Some(s.usd.unwrap_or(0.0) + cost(model, u));
             }
             for (name, n) in &t.tools {
                 match s.tools.iter_mut().find(|(x, _)| x == name) {
@@ -169,21 +180,74 @@ impl Sessions {
                 (s.model, s.context, s.last_tool) = (model.clone(), Some(u.prompt()), t.last_tool.clone());
             }
         }
+        s.counted = s.responses > 0;
         if transcripts.iter().any(|t| t.too_large) {
-            s = Session { model: TOO_LARGE.into(), ..Default::default() }; // no figure rather than a partial one
+            s = Session { provider: "claude".into(), model: TOO_LARGE.into(), ..Default::default() };
+            // no figure rather than a partial one
         }
         for path in homes.iter().map(|h| h.join("dte-status")).filter(|d| real_directory(d)).map(|d| d.join(format!("{id}.json"))) {
             if let Some((status, at)) = status(&path) {
                 apply(&mut s, &status, at);
             }
         }
-        (s.responses > 0 || !s.model.is_empty()).then_some(s)
+        if s.responses > 0 || !s.model.is_empty() {
+            return Some(s);
+        }
+        let file = format!("{id}.json");
+        directories(&state.join("agent-home")).iter().find_map(|unit| {
+            HEADLESS.iter().find_map(|name| {
+                let home = unit.join(name);
+                let kept = home.join("dte-session");
+                let (record, at) = (real_directory(&home) && real_directory(&kept)).then(|| status(&kept.join(&file)))??;
+                Some(headless(name, &record, at))
+            })
+        })
     }
 }
 
 fn status(path: &Path) -> Option<(Value, f64)> {
     let at = json::open_regular(path)?.1.mtime() as f64;
     Some((serde_json::from_slice(&json::read_regular(path, 1 << 20)?).ok()?, at))
+}
+
+/// What `dte/agent_run.py` recorded. A figure the provider did not report is None, never zero.
+fn headless(provider: &str, r: &Value, at: f64) -> Session {
+    let (known, n) = (r["tokens"].as_object().is_some_and(|t| t.values().any(|v| v.is_u64())), |k: &str| r["tokens"][k].as_u64().unwrap_or(0));
+    let window = r["window"].as_u64().filter(|n| *n > 0);
+    let context = r["context"].as_u64().filter(|n| *n > 0);
+    let named = json::text(r, "model");
+    Session {
+        provider: provider.into(),
+        state: json::text(r, "state"),
+        error: json::text(&r["error"], "text"),
+        model: if named.is_empty() { json::text(r, "asked_model") } else { named },
+        context,
+        window,
+        context_percent: context.zip(window).map(|(c, w)| c as f64 / w as f64 * 100.0).filter(|p| *p <= 100.0),
+        counted: known,
+        total: if known {
+            Usage { input: n("input"), output: n("output"), cache_read: n("cache_read"), cache_write: n("cache_write"), ..Default::default() }
+        } else {
+            Usage::default()
+        },
+        responses: r["responses"].as_u64().unwrap_or(0) as usize,
+        usd: r["cost_usd"].as_f64().filter(|c| c.is_finite() && *c >= 0.0),
+        tools: r["tools"].as_object().into_iter().flatten().take(64).map(|(k, v)| (clean(k), v.as_u64().unwrap_or(0) as usize)).collect(),
+        last_tool: json::text(r, "last_tool"),
+        limits: (r["limits"].as_array().into_iter().flatten().take(16))
+            .filter_map(|l| {
+                let used = l["used_percent"].as_f64().filter(|p| p.is_finite() && *p >= 0.0)?;
+                Some(Limit {
+                    provider: provider.into(),
+                    name: json::text(l, "name"),
+                    used_percent: used,
+                    resets_at: l["resets_at"].as_f64(),
+                    source: "session record",
+                    at,
+                })
+            })
+            .collect(),
+    }
 }
 
 fn apply(s: &mut Session, status: &Value, at: f64) {
@@ -196,7 +260,14 @@ fn apply(s: &mut Session, status: &Value, at: f64) {
     for name in ["five_hour", "seven_day"] {
         let r = &status["rate_limits"][name];
         if let Some(used) = r["used_percentage"].as_f64().filter(|p| p.is_finite() && *p >= 0.0) {
-            s.limits.push(Limit { name: name.replace('_', " "), used_percent: used, resets_at: r["resets_at"].as_f64(), source: "status line", at });
+            s.limits.push(Limit {
+                provider: "claude".into(),
+                name: name.replace('_', " "),
+                used_percent: used,
+                resets_at: r["resets_at"].as_f64(),
+                source: "status line",
+                at,
+            });
         }
     }
 }
@@ -249,6 +320,26 @@ mod tests {
         std::fs::rename(home.join("projects"), state.join("elsewhere")).unwrap();
         std::os::unix::fs::symlink(state.join("elsewhere"), home.join("projects")).unwrap();
         assert!(Sessions::default().read(&state, "abc-1").is_none());
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_headless_record_gives_its_figures_and_what_it_lacks_stays_unknown() {
+        let state = std::env::temp_dir().join(format!("dte-headless-{}", std::process::id()));
+        let kept = state.join("agent-home/T1/codex/dte-session");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(
+            kept.join("c-1.json"),
+            r#"{"model":"gpt-x","window":1000,"context":250,"tokens":{"input":9,"output":4},"responses":2,"tools":{"shell":3},"state":"FAILED","error":{"text":"quota"},
+               "limits":[{"name":"5h","used_percent":70,"resets_at":5},{"name":"bad"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(kept.join("c-2.json"), r#"{"asked_model":"m","state":"RUNNING"}"#).unwrap();
+        let s = Sessions::default().read(&state, "c-1").unwrap();
+        assert_eq!((s.provider.as_str(), s.context_percent, s.total.output, s.usd, s.limits.len()), ("codex", Some(25.0), 4, None, 1));
+        assert_eq!((s.state.as_str(), s.error.as_str(), s.tools.len()), ("FAILED", "quota", 1));
+        let s = Sessions::default().read(&state, "c-2").unwrap();
+        assert_eq!((s.model.as_str(), s.context, s.usd, s.responses, s.counted), ("m", None, None, 0, false));
         std::fs::remove_dir_all(state).unwrap();
     }
 }

@@ -1,0 +1,18 @@
+name: Platform report
+description: Tell how it went on your distribution and terminal, whether it worked or not
+title: "platform: "
+body:
+  - type: input
+    id: system
+    attributes: { label: System, description: "Distribution and version, architecture, terminal", placeholder: "Debian 13, x86-64, Ghostty" }
+    validations: { required: true }
+  - type: dropdown
+    id: demo
+    attributes: { label: "dte tui --demo", options: [Works, Works with drawing errors, Does not start, Not tried] }
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes: { label: Output of dte doctor, description: "Read it first: it names the folder of your project.", render: text }
+  - type: textarea
+    id: notes
+    attributes: { label: "Anything you had to do, or that surprised you" }

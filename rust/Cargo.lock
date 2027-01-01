@@ -173,18 +173,19 @@ dependencies = [
 
 [[package]]
 name = "dte-core"
-version = "3.0.0-rc.10"
+version = "3.1.0-rc.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "dte-tui"
-version = "3.0.0-rc.10"
+version = "3.1.0-rc.1"
 dependencies = [
  "dte-core",
  "ratatui",
  "serde_json",
+ "signal-hook",
 ]
 
 [[package]]

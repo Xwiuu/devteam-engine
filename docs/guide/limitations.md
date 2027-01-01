@@ -3,7 +3,10 @@
 | Area | State | Basis |
 |---|---|---|
 | 2.0 engine: plan, parallel work, gates, review, final decision | One real mission completed end to end with a small model (Haiku), two workers | recorded run, 2.0.0rc1 |
-| **3.0.0rc10, this version** | rc9 with one fix: the permission question that stopped it is refused instead of asked, shown by replaying the same command in the real Claude Code with a fake model. **No real mission has run with it** | `tests/test_s09r1_network.py`, recorded replay |
+| **3.1.0rc1, this version** | From an empty folder to a delivery candidate through the Command Center, in Python and in Node, and a provider replaced in the middle of a task: **all with simulated agents. No real mission has run with it** | `tests/integration`, parts 1 to 8 |
+| Codex, Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried | `tests/test_s33_providers.py`, [Providers](providers.md) |
+| Go and Rust from an empty folder | The profiles are tested; the whole flow was not run in these languages | `tests/test_s32_setup.py` |
+| 3.0.0rc10 | rc9 with one fix: the permission question that stopped it is refused instead of asked, shown by replaying the same command in the real Claude Code with a fake model. **No real mission has run with it** | `tests/test_s09r1_network.py`, recorded replay |
 | 3.0.0rc9 | Every answer that stopped an earlier mission was replayed with simulated agents, and through the real Claude Code with a fake model. **No real mission has finished with it.** In the one that ran, the form of the specification was corrected by itself and the code passed all 113 hidden tests, but the final decision stopped at a permission question of Claude Code and never came | recorded run, `tests/test_bench08_answers.py` |
 | 3.0.0rc8 on a benchmark task (Haiku) | **Did not finish.** The planner wrote its plan in the wrong form twice, and the mission stopped before any code. The new final decision and the reuse of test runs were tested only with simulated agents | recorded run, `tests/test_bench07_final_gate.py` |
 | 3.0.0rc6 on the same task | Finished by itself in 25 minutes and passed all 113 hidden tests, but **its final gate approved a small requirement defect that it had noticed itself**: a rare block of addresses was refused instead of accepted. Its own tests caught 8 of 9 planted defects. rc8 changes how that is decided. Read the diff before you merge | recorded run |
@@ -13,14 +16,14 @@
 | Command Center | Checked against its sources every 15 s of a real mission; opens the agents' real terminals and comes back. Other terminals and fonts: not tested | recorded run, `tests/test_s23_tui.py`, integration |
 | Context percentage | Seen from real sessions. It is Claude Code's own figure, shown as reported; it does not equal tokens divided by the reported window | recorded run, `tests/test_s24_telemetry.py` |
 | Subscription limits | Seen from real responses, and shown only when reported. The header names are observed convention, not a documented contract | same |
-| Limits of other providers (Codex and others) | Not read | |
+| Limits of other providers | Codex: read from a file whose format is not promised, and seen only in recorded form. Others: not reported | `tests/test_s33_providers.py` |
 | Model ladder and lesson recall | Rules tested; **benefit not measured** | `tests/test_s25_adaptive.py` |
 | Memory search | Lexical, not embeddings | |
 | Plan simulation | Ignores refusals, corrections, provider limits and memory; its predictions were not compared with later runs | |
 | Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
 | GitHub: CI, pull requests, releases | CI runs on GitHub: unit tests, Rust checks, licences and advisories. The integration suite runs only on the maintainer's machine. `dte issue` and `dte release` opened issues and a pull request in a test repository; their merge, tag and release steps never ran | |
 | Platforms | Linux x86-64, one Fedora host | |
-| External security audit | None | |
+| External security audit | None. Two reviews by separate agent sessions before 3.1.0rc1; their findings are in the changes | |
 
 **Herdr's first run.** The first time you open an agent's terminal, Herdr greets you and then offers to install integrations for every coding agent it finds.
 Leave that screen with Esc. Installing changes the settings of those agents in your home directory, and DTE refuses to start while the Claude one is
@@ -36,6 +39,9 @@ integrated and the mission stops.
 
 **A key pressed while the window is being resized** may do nothing in the Command Center until you press another one: crossterm 0.29 holds it back.
 
+**A Command Center whose terminal disappears** without closing the session can stay behind and keep one core busy. Cause: a loop in crossterm 0.29 that does not end when
+the terminal returns nothing. Closing a normal terminal window ends it. See [troubleshooting](troubleshooting.md#command-center).
+
 **Permission questions.** In a trusted repository with the agents' network closed, Claude Code refuses what it would otherwise ask about, and the agent has to find another way.
 With `agent_network on`, or in a repository that is not trusted, it still asks: a planner or the CTO then waits for you in its terminal, with a hint only after 45 minutes.
 Read the command before you answer.
@@ -47,5 +53,5 @@ If DTE dies in the middle of such a recovery, one try may be counted twice. Whil
 **Time.** The project's own tests run for every new commit, and again without the change to show that new tests fail. A run that passed is not repeated on the same
 commit, so a test that fails only now and then may be seen once instead of twice. With a slow test suite, this is most of the wait.
 
-Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on reboot;
+Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on logout or reboot;
 cost is a list-price estimate from a table dated 2026-12-29.

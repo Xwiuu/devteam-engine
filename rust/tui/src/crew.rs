@@ -48,6 +48,7 @@ pub struct Member {
     pub kind: Kind,
     pub mood: Mood,
     pub doing: String,
+    pub provider: String,
     pub model: String,
     pub model_note: String,
     pub session: String,
@@ -87,7 +88,7 @@ fn worker(t: &Task, w: &World) -> (Mood, String) {
         _ if w.sample.alive.get(&format!("w-{}", i.id)) == Some(&0) => (Mood::Wait, "no live process, recovering".into()),
         _ => {
             let tool = w.sessions.get(&t.session).map(|s| s.last_tool.as_str()).filter(|s| !s.is_empty());
-            let last = t.progress_at.map(|p| format!("{} ago", ago(p))).unwrap_or_else(|| "-".into());
+            let last = t.progress_at.map(|p| format!("{} ago", ago(p))).unwrap_or_else(|| "N/A".into());
             (Mood::Work, tool.map_or(format!("progress {last}"), |tool| format!("{tool}, progress {last}")))
         }
     }
@@ -107,7 +108,7 @@ fn role(name: &str, w: &World) -> (Mood, String) {
         "CTO" => match phase {
             "SPEC" => (Mood::Think, "writing the specification".into()),
             "FINAL" => (Mood::Think, "judging the candidate".into()),
-            "WAITING_OWNER" => (Mood::Alert, "needs your answer: dte answer".into()),
+            "WAITING_OWNER" => (Mood::Alert, "needs your answer: press n".into()),
             "BLOCKED" => (Mood::Alert, m.why.clone()),
             "DONE" => (if resting == Mood::Off { Mood::Off } else { Mood::Happy }, format!("decision: {}", m.decision)),
             _ => (resting, if m.decision.is_empty() { "mission specified".into() } else { format!("last decision: {}", m.decision) }),
@@ -134,19 +135,31 @@ fn role(name: &str, w: &World) -> (Mood, String) {
 /// Command roles, up to six workers, operations roles; and how many running tasks did not fit.
 pub fn members(w: &World) -> (Vec<Member>, usize) {
     let model = |session: &str| w.sessions.get(session).map(|s| s.model.clone()).filter(|m| !m.is_empty());
+    // who really holds the session; before one exists, who it was given to
+    let provider = |session: &str, given: &str| {
+        let held = w.sessions.get(session).map(|s| s.provider.as_str()).or_else(|| w.seats.get(session).map(|s| s.provider.as_str()));
+        held.into_iter().chain([given]).find(|p| !p.is_empty()).unwrap_or("claude").to_string()
+    };
     let fixed = |name: &str, title: &str, kind| {
         let (mood, doing) = role(name, w);
         let reviewing = name == "PE" && !w.reviewing.is_empty();
         let session = if reviewing { w.review_session.clone() } else { w.roles.get(name).cloned().unwrap_or_default() };
         let used = model(&session);
+        let role = match name {
+            "PE" if reviewing => "REVIEWER",
+            "PE" => "PRINCIPAL_ENGINEER",
+            other => other,
+        };
+        let seat = w.team.get(role);
         Member {
             unit: name.into(),
             title: title.into(),
             kind,
             mood,
             doing,
+            provider: provider(&session, seat.map_or("", |s| &s.provider)),
             model_note: if used.is_some() { "in use" } else { "configured" }.into(),
-            model: used.unwrap_or_else(|| w.configured_model.clone()),
+            model: used.unwrap_or_else(|| seat.map_or_else(|| w.configured_model.clone(), |s| s.model.clone())),
             session,
         }
     };
@@ -163,6 +176,7 @@ pub fn members(w: &World) -> (Vec<Member>, usize) {
             kind: Kind::Worker,
             mood,
             doing,
+            provider: provider(&t.session, &t.provider),
             model_note: if !t.model_why.is_empty() {
                 t.model_why.clone()
             } else if used.is_some() {
@@ -170,7 +184,8 @@ pub fn members(w: &World) -> (Vec<Member>, usize) {
             } else {
                 "configured".into()
             },
-            model: used.unwrap_or_else(|| if t.model.is_empty() { w.configured_model.clone() } else { t.model.clone() }),
+            // the configured model is Claude's: it is never claimed for another provider
+            model: used.unwrap_or_else(|| if t.model.is_empty() && matches!(t.provider.as_str(), "" | "claude") { w.configured_model.clone() } else { t.model.clone() }),
             session: t.session.clone(),
         }
     }));
@@ -210,6 +225,23 @@ mod tests {
         w.controller = None; // nothing moves without a controller, whatever the last record says
         assert_eq!(mood(&w), Mood::Off);
         assert!(members(&w).0.iter().all(|m| m.mood == Mood::Off));
+    }
+
+    #[test]
+    fn a_worker_is_named_by_the_provider_it_was_given_to_before_it_says_anything() {
+        let mut w = world("NONE", "");
+        (w.tasks[0].session, w.tasks[0].provider) = ("s".into(), "codex".into());
+        assert_eq!(members(&w).0[2].provider, "codex");
+        assert_eq!(members(&w).0[0].provider, "claude");
+    }
+
+    #[test]
+    fn a_role_that_has_not_worked_yet_shows_the_owner_s_choice() {
+        let mut w = world("NONE", "");
+        w.configured_model = "haiku".into();
+        w.team.insert("QA".into(), dte_core::world::Seat { provider: "codex".into(), ..Default::default() });
+        let qa = members(&w).0.into_iter().find(|m| m.kind == Kind::Qa).unwrap();
+        assert_eq!((qa.provider.as_str(), qa.model.as_str()), ("codex", "")); // another provider's model is not claimed for it
     }
 
     #[test]

@@ -149,12 +149,12 @@ pub fn world(t: f64, now: f64) -> World {
         output: Some(total.output),
         cache_read: Some(total.cache_read),
         cache_write: Some(total.cache_write),
-        usd: Some(w.sessions.values().map(|s| s.usd).sum()),
+        usd: Some(w.sessions.values().filter_map(|s| s.usd).sum()),
         unpriced: 0,
     });
     w.caps = (Some(500), Some(20_000_000), Some(0.50));
     w.limits = [("five hour", 31.0 + t / 8.0, 7200.0), ("seven day", 12.0, 300_000.0)]
-        .map(|(n, used, left)| Limit { name: n.into(), used_percent: used, resets_at: Some(now + left), source: "simulated", at: now })
+        .map(|(n, used, left)| Limit { provider: "claude".into(), name: n.into(), used_percent: used, resets_at: Some(now + left), source: "simulated", at: now })
         .into();
     w.host = Host {
         total_mib: Some(16_000),
@@ -196,13 +196,15 @@ fn session(w: &mut World, id: &str, model: &str, steps: f64) {
     w.sessions.insert(
         id.into(),
         Session {
+            provider: "claude".into(),
             model: model.into(),
             context: Some(context),
             window: Some(200_000),
             context_percent: Some(context as f64 / 2_000.0),
             total,
+            counted: true,
             responses: n as usize,
-            usd: dte_core::prices::cost(model, &Usage { input: 20, output: 420, cache_write: 1_900, cache_read: 21_000, ..Default::default() }) * n as f64,
+            usd: Some(dte_core::prices::cost(model, &Usage { input: 20, output: 420, cache_write: 1_900, cache_read: 21_000, ..Default::default() }) * n as f64),
             last_tool: ["Read", "Edit", "Bash"][n as usize % 3].into(),
             tools: vec![("Read".into(), n as usize), ("Edit".into(), n as usize / 2), ("Bash".into(), n as usize / 3)],
             ..Default::default()

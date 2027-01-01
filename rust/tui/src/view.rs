@@ -1,8 +1,8 @@
-//! Drawing. Every figure comes from `World`; what was not measured is "-".
-use crate::app::{App, Hit, TABS};
+//! Drawing. Every figure comes from `World`; what was not measured is "N/A".
+use crate::app::{App, Hit, SETUP, TABS, TEAM};
 use crate::crew::{Kind, Member, Mood};
 use crate::fmt::{clock, count, or_dash, span};
-use crate::sprites;
+use crate::{panels, sprites};
 use dte_core::admission;
 use dte_core::json::clean;
 use dte_core::world::World;
@@ -12,8 +12,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Clear, Gauge, Paragraph, Row, Sparkline, Table, Wrap};
 use ratatui::Frame;
 
-const DIM: Color = Color::DarkGray;
-const ACCENT: Color = Color::Cyan;
+pub const DIM: Color = Color::DarkGray;
+pub const ACCENT: Color = Color::Cyan;
 
 fn hue(kind: Kind) -> Color {
     match kind {
@@ -47,11 +47,11 @@ fn state_color(s: &str) -> Color {
     }
 }
 
-fn panel(title: &str) -> Block<'static> {
+pub fn panel(title: &str) -> Block<'static> {
     Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(DIM)).title(Span::from(format!(" {title} ")).bold())
 }
 
-fn field(name: &str, value: impl Into<String>) -> Line<'static> {
+pub fn field(name: &str, value: impl Into<String>) -> Line<'static> {
     Line::from(vec![Span::from(format!("{name:<13}")).fg(DIM), Span::from(value.into())])
 }
 
@@ -72,12 +72,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             3 => usage(f, app, body),
             4 => research(f, app, body),
             5 => metrics(f, app, body),
+            TEAM => panels::team(f, app, body),
+            SETUP => panels::setup(f, app, body),
             _ => logs(f, app, body),
         }
         footer(f, app, foot);
         if app.help {
             help(f, body);
         }
+        panels::modal(f, app, body);
     }
     if app.ascii || !app.color {
         for cell in &mut f.buffer_mut().content {
@@ -121,9 +124,15 @@ fn header(f: &mut Frame, app: &App, area: Rect) {
 
 fn tab_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let mut x = area.x + 1;
-    let short = area.width < 80;
+    let short = area.width < 100;
     for (n, name) in TABS.iter().enumerate() {
-        let label = if short && n != app.tab { format!(" {} ", n + 1) } else { format!(" {} {name} ", n + 1) };
+        let label = if area.width < 50 && n != app.tab {
+            format!("{}", n + 1)
+        } else if short && n != app.tab {
+            format!(" {} ", n + 1)
+        } else {
+            format!(" {} {name} ", n + 1)
+        };
         let cell = Rect::new(x, area.y, label.len() as u16, 1).intersection(area);
         let style = if n == app.tab { Style::new().fg(ACCENT).add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new().fg(DIM) };
         f.render_widget(Span::styled(label, style), cell);
@@ -133,23 +142,32 @@ fn tab_bar(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn footer(f: &mut Frame, app: &App, area: Rect) {
-    let line = if !app.notice.is_empty() {
+    let waits = app.world.mission.as_ref().is_some_and(|m| matches!(m.phase.as_str(), "WAITING_OWNER" | "BLOCKED"));
+    let line = if let Some(next) = panels::next(app).filter(|_| waits && !app.notice.is_empty()) {
+        Line::from(format!(" {next}  ({})", app.notice)).yellow() // what waits for a person is never hidden by what was just done
+    } else if !app.notice.is_empty() {
         Line::from(format!(" {}", app.notice)).yellow()
+    } else if let Some(now) = &app.busy {
+        Line::from(format!(" working: {now} ...")).cyan()
     } else if let Some(p) = app.world.problems.first() {
         Line::from(format!(" record problem: {p}")).red()
+    } else if let Some(next) = panels::next(app) {
+        Line::from(format!(" {next}   (x actions  ? help  q quit)")).yellow()
     } else {
-        Line::from(" 1-7 screens  ↑↓ select  enter details  a open terminal  m motion  g ascii  ? help  q quit".replace('↑', "up/").replace('↓', "down")).fg(DIM)
+        Line::from(" n mission  x actions  a agent's terminal  1-9 screens  up/down select  enter open  ? help  q quit").fg(DIM)
     };
     f.render_widget(line, area);
 }
 
 fn help(f: &mut Frame, body: Rect) {
-    let area = body.centered(Constraint::Max(66), Constraint::Max(17));
+    let area = body.centered(Constraint::Max(66), Constraint::Max(20));
     f.render_widget(Clear, area);
     let rows = [
-        ("1-7, tab", "change screen"),
-        ("up/down, j/k", "select an agent or a task, scroll the log"),
-        ("enter", "details of the selected agent"),
+        ("1-9, tab", "change screen"),
+        ("n", "write a mission, or the answer the CTO waits for; pasting opens it too"),
+        ("x", "actions: start, stop, retry, interrupt, team, projects"),
+        ("up/down, j/k", "select; scroll the log"),
+        ("enter", "open or change what is selected"),
         ("a", "open the agent's real terminal in Herdr; detach to come back"),
         ("m", "motion on or off (also --no-motion)"),
         ("g", "ASCII drawing on or off (also --ascii)"),
@@ -157,10 +175,7 @@ fn help(f: &mut Frame, body: Rect) {
         ("q, esc", "leave: the team keeps working"),
     ];
     let mut lines: Vec<Line> = rows.iter().map(|(k, v)| field(k, *v)).collect();
-    lines.extend(
-        ["", "This screen only reads. '-' means not measured: nothing is estimated", "except cost, which is tokens at the public list price, not a bill."]
-            .map(Line::from),
-    );
+    lines.extend(["", "Every action is a `dte` command. N/A: not measured. Only cost is an", "estimate: tokens at the public list price, not a bill."].map(Line::from));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("help")), area);
 }
 
@@ -233,11 +248,11 @@ fn card(f: &mut Frame, app: &mut App, n: usize, area: Rect) {
 }
 
 fn context(w: &World, m: &Member) -> String {
-    let Some(s) = w.sessions.get(&m.session) else { return "-".into() };
+    let Some(s) = w.sessions.get(&m.session) else { return "N/A".into() };
     match (s.context, s.context_percent) {
         (Some(c), Some(p)) => format!("{} ({p:.0}%)", count(c)),
         (Some(c), None) => count(c),
-        _ => "-".into(),
+        _ => "N/A".into(),
     }
 }
 
@@ -246,7 +261,11 @@ fn about(w: &World, m: &Member) -> Vec<Line<'static>> {
     vec![
         Line::from(vec![Span::from(m.mood.word()).fg(mood_color(m.mood)).bold()]),
         Line::from(m.doing.clone()),
-        Line::from(vec![Span::from("model ").fg(DIM), Span::from(short(&m.model)), Span::from(if m.model_note == "configured" { " (set)" } else { "" }).fg(DIM)]),
+        Line::from(vec![
+            Span::from(format!("{} ", m.provider)).fg(DIM),
+            Span::from(short(&m.model)),
+            Span::from(if m.model_note == "configured" { " (set)" } else { "" }).fg(DIM),
+        ]),
         Line::from(vec![Span::from("ctx ").fg(DIM), Span::from(context(w, m))]),
         Line::from(vec![
             Span::from("ram ").fg(DIM),
@@ -259,7 +278,7 @@ fn about(w: &World, m: &Member) -> Vec<Line<'static>> {
 
 fn short(model: &str) -> String {
     if model.is_empty() {
-        "-".into()
+        "N/A".into()
     } else {
         model.trim_start_matches("claude-").into()
     }
@@ -319,23 +338,24 @@ fn summary(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn spent(w: &World) -> String {
-    let Some(a) = &w.api else { return "- (no request recorded)".into() };
+    let Some(a) = &w.api else { return "N/A (no request recorded)".into() };
     let cap = w.caps.2.map(|c| format!(" of ${c:.2}")).unwrap_or_default();
     format!("{} tokens, {}{cap} at list price", count(a.tokens), or_dash(a.usd, |u| format!("${u:.4}")))
 }
 
 fn limits_line(w: &World) -> String {
     if w.limits.is_empty() {
-        return "- (not reported by the provider)".into();
+        return "N/A (not reported by the provider)".into();
     }
     // the API headers and the status line name the same two windows differently: one figure each, the latest
-    let mut shown: Vec<(&str, f64, f64)> = vec![];
+    let mut shown: Vec<(String, f64, f64)> = vec![];
     for l in &w.limits {
         let name = match l.name.as_str() {
             "five hour" => "5h",
             "seven day" => "7d",
             other => other,
         };
+        let name = if l.provider == "claude" { name.to_string() } else { format!("{} {name}", l.provider) };
         match shown.iter_mut().find(|s| s.0 == name) {
             Some(s) if l.at > s.2 => *s = (name, l.used_percent, l.at),
             Some(_) => {}
@@ -348,6 +368,7 @@ fn limits_line(w: &World) -> String {
 fn event_line(e: &dte_core::world::Event) -> Line<'static> {
     let color = match e.what.as_str() {
         "refused" | "tick-error" | "mission-blocked" | "provider-down" | "attention" | "role-failed" => Color::Red,
+        "fallback" => Color::Yellow,
         "delivery" | "review" | "task" => state_color(&e.detail),
         "model" => Color::Magenta,
         _ => Color::Reset,
@@ -407,18 +428,18 @@ fn compact(f: &mut Frame, app: &mut App, body: Rect) {
 }
 
 // ---- agents
-fn header_row(names: &[&'static str]) -> Row<'static> {
+pub fn header_row(names: &[&'static str]) -> Row<'static> {
     Row::new(names.iter().map(|n| Cell::from(*n)).collect::<Vec<_>>()).style(Style::new().fg(DIM).add_modifier(Modifier::BOLD))
 }
 
 /// Clickable rows of a table with a border and a header, `first` being the first one shown.
-fn rows_hit(app: &mut App, area: Rect, first: usize, len: usize, hit: fn(usize) -> Hit) {
+pub fn rows_hit(app: &mut App, area: Rect, first: usize, len: usize, hit: fn(usize) -> Hit) {
     for n in 0..(area.height.saturating_sub(3) as usize).min(len.saturating_sub(first)) {
         app.hits.push((Rect::new(area.x, area.y + 2 + n as u16, area.width, 1), hit(first + n)));
     }
 }
 
-fn window(selected: usize, height: u16) -> usize {
+pub fn window(selected: usize, height: u16) -> usize {
     (selected + 1).saturating_sub(height.saturating_sub(3).max(1) as usize)
 }
 
@@ -431,10 +452,10 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
         let row = Row::new(vec![
             Cell::from(m.title.clone()).style(Style::new().fg(hue(m.kind)).bold()),
             Cell::from(m.mood.word()).style(Style::new().fg(mood_color(m.mood))),
-            Cell::from(short(&m.model)),
+            Cell::from(format!("{}/{}", m.provider, short(&m.model))),
             Cell::from(context(w, m)),
-            Cell::from(or_dash(s, |s| count(s.total.output))),
-            Cell::from(or_dash(s, |s| format!("{:.4}", s.usd))),
+            Cell::from(or_dash(s.filter(|s| s.counted), |s| count(s.total.output))),
+            Cell::from(or_dash(s, |s| or_dash(s.usd, |u| format!("{u:.4}")))),
             Cell::from(or_dash(u, |u| format!("{:.0}", u.mib))),
             Cell::from(or_dash(u.and_then(|u| u.cpu), |c| format!("{c:.0}"))),
             Cell::from(m.doing.clone()),
@@ -445,10 +466,10 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
             row
         }
     });
-    let widths = [18, 10, 12, 12, 8, 8, 6, 5].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let widths = [18, 10, 20, 12, 8, 8, 6, 5].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
     let title = if app.extra > 0 { format!("agents (+{} task(s) not on stage)", app.extra) } else { "agents".into() };
     f.render_widget(
-        Table::new(rows, widths).header(header_row(&["agent", "state", "model", "context", "out tok", "US$ est", "MiB", "CPU%", "doing"])).block(panel(&title)),
+        Table::new(rows, widths).header(header_row(&["agent", "state", "provider/model", "context", "out tok", "US$ est", "MiB", "CPU%", "doing"])).block(panel(&title)),
         list,
     );
     let Some(m) = app.members.get(app.agent) else { return };
@@ -461,20 +482,21 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
     let alive = w.sample.alive.get(&m.unit);
     let mut lines = vec![
         field("doing", m.doing.clone()),
-        field("model", format!("{} ({})", if m.model.is_empty() { "-" } else { &m.model }, m.model_note)),
+        field("provider", m.provider.clone()),
+        field("model", format!("{} ({})", if m.model.is_empty() { "N/A" } else { &m.model }, m.model_note)),
         field(
             "process",
             match alive {
-                None => "-".into(),
+                None => "N/A".into(),
                 Some(0) => "none".into(),
                 Some(1) => "alive".into(),
                 Some(n) => format!("{n} (duplicated)"),
             },
         ),
-        field("session", if m.session.is_empty() { "-".into() } else { m.session.clone() }),
+        field("session", if m.session.is_empty() { "N/A".into() } else { m.session.clone() }),
         field(
             "context",
-            s.map_or("-".into(), |s| {
+            s.map_or("N/A".into(), |s| {
                 format!(
                     "{} tokens in the last prompt; window {}; {} used, as the CLI reports it",
                     or_dash(s.context, count),
@@ -485,7 +507,7 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
         ),
         field(
             "tokens",
-            s.map_or("-".into(), |s| {
+            s.filter(|s| s.counted).map_or("N/A".into(), |s| {
                 format!(
                     "in {}  out {}  cache read {}  cache write {}  in {} responses",
                     count(s.total.input),
@@ -496,7 +518,7 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
                 )
             }),
         ),
-        field("tools", s.map_or("-".into(), |s| s.tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join("  "))),
+        field("tools", s.map_or("N/A".into(), |s| s.tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join("  "))),
     ];
     if let Some(t) = m.unit.strip_prefix("w-").and_then(|id| w.task(id)) {
         lines.push(field("task", t.prompt.clone()));
@@ -518,7 +540,7 @@ fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
     let first = window(app.task, list.height);
     let w = &app.world;
     let rows = w.tasks.iter().enumerate().skip(first).map(|(n, t)| {
-        let state = |s: &str| Cell::from(if s.is_empty() { "-".to_string() } else { s.to_string() }).style(Style::new().fg(state_color(s)));
+        let state = |s: &str| Cell::from(if s.is_empty() { "none".to_string() } else { s.to_string() }).style(Style::new().fg(state_color(s)));
         let took = t.first_started.map(|s| span(t.done_at.unwrap_or(w.now) - s));
         let note = if !t.attention.is_empty() {
             t.attention.clone()
@@ -535,7 +557,7 @@ fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
             state(&t.item.delivery),
             state(&t.review),
             Cell::from(or_dash(took, |s| s)),
-            Cell::from(if t.item.deps.is_empty() { "-".into() } else { clean(&t.item.deps.join(",")) }),
+            Cell::from(if t.item.deps.is_empty() { "none".into() } else { clean(&t.item.deps.join(",")) }),
             Cell::from(note),
         ]);
         if n == app.task {
@@ -558,11 +580,11 @@ fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
     let lines = vec![
         Line::from(gates),
         field("tests", or_dash(t.tests, |n| format!("{n} executed by the controller on the candidate"))),
-        field("model", if t.model.is_empty() { "-".into() } else { format!("{} ({})", t.model, t.model_why) }),
+        field("model", if t.model.is_empty() { "N/A".into() } else { format!("{} ({})", t.model, t.model_why) }),
         field("attempts", format!("{} execution(s), {} refusal(s), {} review round(s), {} crash(es)", t.executions, t.refusals, t.rounds, t.crashes)),
-        field("attention", if t.attention.is_empty() { "-".into() } else { t.attention.clone() }),
-        field("review", if t.review_note.is_empty() { "-".into() } else { t.review_note.clone() }),
-        field("summary", if t.summary.is_empty() { "-".into() } else { t.summary.clone() }),
+        field("attention", if t.attention.is_empty() { "none".into() } else { t.attention.clone() }),
+        field("review", if t.review_note.is_empty() { "none".into() } else { t.review_note.clone() }),
+        field("summary", if t.summary.is_empty() { "N/A".into() } else { t.summary.clone() }),
         field("scope", clean(&t.item.scope.join(" "))),
         field("what", t.prompt.clone()),
     ];
@@ -579,7 +601,7 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
     f.render_widget(block, top);
     let rows: [Rect; 4] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
     match &w.api {
-        None => f.render_widget(Line::from("- no request recorded").fg(DIM), rows[0]),
+        None => f.render_widget(Line::from("N/A: no request recorded").fg(DIM), rows[0]),
         Some(a) => {
             let capped = |f: &mut Frame, at: Rect, what: String, used: f64, cap: Option<f64>, shown: Option<String>| match cap {
                 Some(c) => bar(
@@ -622,7 +644,7 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
         }
     }
     if w.limits.is_empty() {
-        let text = "- no limit was reported. They appear when the API answers with limit headers, or when Claude Code's status line carries them.";
+        let text = "N/A: no limit was reported. They appear when the API answers with limit headers, or when Claude Code's status line carries them.";
         f.render_widget(Paragraph::new(text).fg(DIM).wrap(Wrap { trim: true }).block(panel("subscription and API limits")), middle);
     } else {
         let rows = w.limits.iter().map(|l| {
@@ -635,6 +657,7 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
             };
             let filled = (l.used_percent.clamp(0.0, 100.0) / 5.0).round() as usize;
             Row::new(vec![
+                Cell::from(l.provider.clone()),
                 Cell::from(l.name.clone()),
                 Cell::from(format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled))).style(Style::new().fg(color)),
                 Cell::from(format!("{:.0}%", l.used_percent)),
@@ -643,17 +666,19 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
                 Cell::from(format!("{} ago", span(w.now - l.at))),
             ])
         });
-        let widths = [16, 21, 6, 12, 14, 10].map(Constraint::Length);
+        let widths = [10, 16, 21, 6, 12, 15, 10].map(Constraint::Length);
         f.render_widget(
-            Table::new(rows, widths).header(header_row(&["window", "used", "", "resets", "source", "reported"])).block(panel("subscription and API limits, as reported")),
+            Table::new(rows, widths)
+                .header(header_row(&["provider", "window", "used", "", "resets", "source", "reported"]))
+                .block(panel("subscription and API limits, as reported")),
             middle,
         );
     }
-    let mut by: Vec<(String, dte_core::prices::Usage, usize, f64)> = vec![];
+    let mut by: Vec<(String, dte_core::prices::Usage, usize, Option<f64>, bool)> = vec![];
     for s in w.sessions.values() {
-        let name = if s.model.is_empty() { "?".into() } else { s.model.clone() };
+        let name = format!("{}/{}", s.provider, if s.model.is_empty() { "N/A" } else { &s.model });
         let at = by.iter().position(|b| b.0 == name).unwrap_or_else(|| {
-            by.push((name, Default::default(), 0, 0.0));
+            by.push((name, Default::default(), 0, None, false));
             by.len() - 1
         });
         let b = &mut by[at];
@@ -662,17 +687,19 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
         b.1.cache_read += s.total.cache_read;
         b.1.cache_write += s.total.cache_write;
         b.2 += 1;
-        b.3 += s.usd;
+        b.4 |= s.counted;
+        b.3 = s.usd.map(|u| b.3.unwrap_or(0.0) + u).or(b.3);
     }
-    by.sort_by(|a, b| b.3.total_cmp(&a.3));
-    let rows = by
-        .into_iter()
-        .map(|(m, u, n, usd)| Row::new([m, n.to_string(), count(u.input), count(u.output), count(u.cache_read), count(u.cache_write), format!("{usd:.4}")]));
+    by.sort_by(|a, b| b.3.unwrap_or(-1.0).total_cmp(&a.3.unwrap_or(-1.0)));
+    let rows = by.into_iter().map(|(m, u, n, usd, counted)| {
+        let told = |n: u64| or_dash(counted.then_some(n), count);
+        Row::new([m, n.to_string(), told(u.input), told(u.output), told(u.cache_read), told(u.cache_write), or_dash(usd, |u| format!("{u:.4}"))])
+    });
     let widths = [28, 9, 10, 10, 12, 12, 10].map(Constraint::Length);
     f.render_widget(
         Table::new(rows, widths)
             .header(header_row(&["model", "sessions", "input", "output", "cache read", "cache write", "US$ est"]))
-            .block(panel("by model, from the sessions' transcripts")),
+            .block(panel("by model, from the sessions' own records")),
         bottom,
     );
 }
@@ -686,7 +713,7 @@ fn research(f: &mut Frame, app: &App, body: Rect) {
             lines.extend([
                 field("question", m.text.clone()),
                 field("phase", m.phase.clone()),
-                field("decision", if m.decision.is_empty() { "-".into() } else { format!("{}: {}", m.decision, m.note) }),
+                field("decision", if m.decision.is_empty() { "none yet".into() } else { format!("{}: {}", m.decision, m.note) }),
                 Line::default(),
             ]);
             for c in &m.claims {
@@ -732,7 +759,7 @@ fn metrics(f: &mut Frame, app: &App, body: Rect) {
     let sum = |get: fn(&dte_core::world::Task) -> u64| w.tasks.iter().map(get).sum::<u64>().to_string();
     let lines = vec![
         field("integrated", format!("{} of {} task(s)", done.len(), w.tasks.len())),
-        field("first pass", if done.is_empty() { "-".into() } else { format!("{clean} of {}, by the ledger's counters", done.len()) }),
+        field("first pass", if done.is_empty() { "N/A".into() } else { format!("{clean} of {}, by the ledger's counters", done.len()) }),
         field("median time", or_dash(median, |m| format!("{} from start to done (n={})", span(m), times.len()))),
         field("refusals", sum(|t| t.refusals)),
         field("review rounds", sum(|t| t.rounds)),
@@ -809,6 +836,7 @@ mod tests {
     fn every_screen_draws_at_every_size_and_says_it_is_a_demo() {
         for second in (0..64).step_by(5) {
             let mut app = App::new(demo::world(second as f64, 1e6));
+            app.setup = Some(crate::control::simulated());
             for tab in 0..TABS.len() {
                 app.show(tab);
                 for (w, h) in [(1, 1), (20, 5), (36, 8), (60, 15), (80, 24), (99, 40), (120, 34), (240, 70)] {
@@ -817,6 +845,29 @@ mod tests {
                     assert!(w < 36 || s.contains("DEMO"), "{s}");
                     assert!(app.hits.iter().all(|(r, _)| r.right() <= w && r.bottom() <= h));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_window_draws_at_every_size() {
+        use crate::control::{simulated, Job, Modal, Purpose};
+        use crate::editor::Editor;
+        for n in 0..5 {
+            for (w, h) in [(1, 1), (36, 8), (60, 15), (130, 40)] {
+                let mut app = App::new(demo::world(20.0, 1e6));
+                app.setup = Some(simulated());
+                app.drafts[0].paste(&"word ".repeat(2000));
+                let line = Editor::default();
+                app.modal = Some(match n {
+                    0 => Modal::Compose(Purpose::Mission),
+                    1 => Modal::Menu { title: "m".into(), items: (0..60).map(|i| (format!("item {i}"), crate::control::Do::Refresh)).collect(), at: 59 },
+                    2 => Modal::Confirm { text: "sure".into(), what: crate::control::Do::Job(Job::default()) },
+                    3 => Modal::Ask { text: "what".into(), job: None, line },
+                    _ => Modal::Output { title: "o".into(), text: "line\n".repeat(100), scroll: 999 },
+                });
+                let s = screen(&mut app, w, h);
+                assert!(n != 1 || w < 36 || s.contains("> item 59"), "{s}");
             }
         }
     }

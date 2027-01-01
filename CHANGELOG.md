@@ -1,5 +1,27 @@
 # Changes
 
+Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are written as Python writes them: `3.0.0rc10` is the tenth candidate for 3.0.0.
+
+## 3.1.0rc1 (2027-01-01, experimental)
+Tested with simulated agents only. No real mission has run with this version, and no provider other than Claude has worked in it with a real model.
+
+**New**
+- The Command Center is the way in: it creates or opens a project, walks through tests, trust, sign-in and team, takes the mission in an editor that accepts long pastes, shows the CTO's questions and sends your answers.
+- A project without tests, or an empty folder, can begin: the first task has to bring tests, and the final gate counts those that ran. Nothing is approved with zero tests.
+- Each role can have its own provider, model and up to three substitutes, with presets. Codex, Antigravity, OpenCode, Kilo and Kimi run in the sandbox with a list of addresses each. See [Providers and team](docs/guide/providers.md).
+- A substitute takes over after a quota, an error, a refused login or a full context, on the same branch, once every process of the previous agent is gone. One whose login is less protected needs your consent first.
+- Node projects get a DevOps check, and can finish a mission.
+
+**Fixed**
+- An answer to the CTO longer than 2,000 characters was cut without a word. It is now accepted up to 20,000 and refused beyond.
+- The environment `dte` was started with could be read from inside the sandbox, in `/proc`.
+- Reading a file an agent wrote could hang the controller, and an agent could exhaust the broker's connections.
+- Figures nobody reported show as `N/A`, not as zero.
+
+**Documentation**
+- New README in English and Portuguese, guides for installation and troubleshooting, a documentation index, support page, code of conduct, and forms for issues and pull requests. The engine is the same as in rc10.
+- The release notes live in the releases and here; the separate copy is gone.
+
 ## 3.0.0rc10 (2026-12-31, experimental)
 **Fixed**
 - Agents working without a person no longer stop at a permission question of Claude Code: what it would ask about is refused, and the agent goes on another way. rc9 lost its only real mission to such a question. Shown with the real Claude Code and a fake model; no real mission has run since.

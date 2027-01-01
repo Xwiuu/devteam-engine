@@ -24,7 +24,10 @@ SAVED = ('echo "Working. The answer comes at the end, nothing is shown until the
          '>"$0.part"; mv "$0.part" "$0"')
 MAP_LINES = 120
 GIVEN_UP = "cancelled by the owner"
-MAX_TEXT = 4000                                       # of the owner's words: more is refused, never cut
+MAX_ANSWER = 20_000
+MAX_TEXT = 60_000                                     # of the owner's words: more is refused, never cut
+MAX_OWED = 60                                         # items a final decision answers one by one: more are joined with their neighbours
+ARGUMENT = 100_000                                    # bytes: Linux takes 128 KiB in one argument, and a longer question is handed over as a file
 ITEM = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*+\u2022]|\d{1,3}[.)]|\(?[A-Za-z][.)])\s)|\n(?=\S[^\n]*:[ \t]*(?:\n|$))")
 LIMITS = ("For every range, set or limit the owner states, use examples on both sides of each end: the last one inside and the first "
           "one outside. Work out what each must give with a tool (python3 is here), never from memory. ")
@@ -96,6 +99,9 @@ def owed(m):
             out[-1] += " " + block
         elif block:
             out.append(block)
+    if len(out) > MAX_OWED:                     # whole items, in order, side by side: nothing is left out
+        size = -(-len(out) // MAX_OWED)
+        out = [" | ".join(out[i:i + size]) for i in range(0, len(out), size)]
     return out + [f"The owner answered {a['questions']}: {a['answer']}" for a in m.get("answers", [])]
 
 
@@ -114,7 +120,11 @@ def answer(p, text):
     m = load(p.state)
     if not m or m["phase"] != "WAITING_OWNER":
         raise ValueError("no question is waiting for you")
-    m["answers"].append({"questions": m.pop("questions", []), "answer": text[:2000]})
+    if not text.strip():
+        raise ValueError("the answer is empty")
+    if len(text) > MAX_ANSWER:
+        raise ValueError(f"an answer has at most {MAX_ANSWER} characters, this one has {len(text)}")
+    m["answers"].append({"questions": m.pop("questions", []), "answer": text})
     _enter(m, "SPEC")
     save(p.state, m)
 
@@ -204,12 +214,38 @@ def _retire(ctl, unit):
                    role_starts={k: v for k, v in data.get("role_starts", {}).items() if k != unit})
 
 
+def _foundation(ctl, m, profile):
+    """Why this project still has no tests to pass, or "". Certain only when no committed file looks like one, the test command itself
+    counts none, and nothing that is there fails to build: a suite that is broken, or a tool that is missing, is not an empty project."""
+    files = git(ctl.p.repo, "ls-tree", "-r", "--name-only", m["base"]).split("\n")
+    if not profile.get("test") or not profiles.untested(profile, files):
+        return ""
+    package = git(ctl.p.repo, "show", f"{m['base']}:package.json") if "package.json" in files else ""
+    if other := profiles.unclaimed(profile, files, package):
+        raise release.Refused(f"{other}, which `{profile['test']}` does not run: set the command that runs them, in Setup or with `dte setup tests`")
+    if why := profiles.missing_tool(profile["name"]):
+        raise release.Refused(f"{why}: it is needed to test this project")
+    if not profiles.started(profile, files):
+        return f"no {profiles.MARKER[profile['name']]} and no tests yet"
+    code, tests = delivery.count_tests(ctl.p, m["base"], profile, ctl.wrap)
+    return "no tests yet" if tests == 0 and code in (0, 5) else ""          # 5: pytest found none
+
+
 def _baseline(ctl, m):
-    """A project that already fails its own checks would fail every task: say so before any agent is paid."""
+    """A project that already fails its own checks would fail every task: say so before any agent is paid. One that has no tests yet has
+    nothing to fail: that is recorded, never passed, and the first task of the mission has to bring them."""
+    profile = profiles.load(ctl.p.state)
+    if why := _foundation(ctl, m, profile):
+        if research.applies(m):
+            _block(ctl, m, f"this project has {why}, and research adds none: its final check could never pass. Start with a mission that builds the first part")
+            return False
+        m.update(foundation=why, baseline=True)
+        ctl.records.evidence(m["id"], "baseline", {"sha": m["base"], "state": quality.NOT_RUN, "why": why})
+        ctl.store.event("project", "foundation", f"{m['id']}: {why}: the first task brings the tests")
+        return True
     gates = release.judge(ctl.p, ctl.wrap, m["base"], m["base"], defaults(profiles.load(ctl.p.state)), {}, [])
     m["baseline"] = True
-    bad = [f"{k}={g['state']}: {g['evidence'][-300:]}" for k, g in gates.items()
-           if g["state"] in (quality.FAIL, quality.BLOCKED)]
+    bad = [f"{k}={g['state']}: {g['evidence'][-300:]}" for k, g in gates.items() if g["state"] in (quality.FAIL, quality.BLOCKED)]
     if bad:
         m["baseline"] = False
         _block(ctl, m, f"the project's own checks fail before the mission: {'; '.join(bad)}")
@@ -262,9 +298,12 @@ def _consult(ctl, m):
     if said.exists() or read_regular(out / name) is not None:
         return                                  # it answered and ended since the look above: the next pass reads it
     if m.get("asked") and ctl.provider_failed(sessions[unit], m["asked_at"], alive=False):
+        wrong = ctl.seated(sessions[unit]).wrong_model(sessions[unit])
         m["asked"] = False                      # not its fault: no attempt is used up
         save(ctl.p.state, m)
         _retire(ctl, unit)
+        if wrong:                               # waiting would not change it
+            return _block(ctl, m, f"{unit} cannot start, its provider refuses the model: {wrong}. Change it in Team or with `dte team set`")
     if m.get("asked") and silent and m.get("reminded") != sessions[unit]:      # the same session is told once, then a fresh one is asked
         if left := ctl.stop_unit(unit):
             m["why"] = f"process will not die: {[x.pid for x in left]}"
@@ -274,11 +313,13 @@ def _consult(ctl, m):
         return _ask(ctl, m, unit, out / name, sessions[unit], resume=True)
     if m.get("asked"):                          # it ended without answering
         m.update(attempts=m.get("attempts", 0) + 1, asked=False)
+        ctl.avoid(sessions[unit])
         if m["attempts"] >= ATTEMPTS:
             _retire(ctl, unit)
             return _block(ctl, m, f"{unit} ended without giving {name}")
-    if ctl.down().get("claude"):
-        m["why"] = f"waiting: claude is down ({ctl.down()['claude']})"
+    role = "RESEARCH_LEAD" if unit == "PE" and research.applies(m) else identity.canonical(unit)
+    if not ctl.staff(role)[0]:
+        m["why"] = f"waiting: {ctl.staff(role)[1]}"
         return
     checkout(ctl.p, m["id"], m.get("sha", m["base"]))
     for kind in ("missions", "releases") if m["phase"] == "FINAL" else ():     # after a power cut they may be gone
@@ -287,17 +328,20 @@ def _consult(ctl, m):
         m["why"] = f"process will not die: {[x.pid for x in left]}"
         return
     session = str(uuid.uuid4())
+    if ctl.team(role):
+        ctl.seat(session, role, ctl.staff(role, take=True)[0])
     ctl.store.meta(mission_unit=unit, roles={**sessions, unit: session},          # write-ahead, as for workers
                    consultations=[*data.get("consultations", []),
-                                  {"unit": unit, "phase": m["phase"], "mission": m["id"], "session": session}])
+                                  {"unit": unit, "phase": m["phase"], "mission": m["id"], "session": session,
+                                   "provider": ctl.provider_of(session), "model": ctl.seated(session).model}])
     m.update(asked=True, asked_at=ctl.clock(), why="")
     save(ctl.p.state, m)
     _ask(ctl, m, unit, out / name, session)
 
 
-def _native(ctl, m):
+def _native(ctl, m, session):
     """Does the CLI itself hold this answer to its form? Only where nobody has to approve a command: such a session has no screen."""
-    return m["phase"] in NATIVE and getattr(ctl.wrap, "autonomous", False) and ctl.agent.structured()
+    return m["phase"] in NATIVE and getattr(ctl.wrap, "autonomous", False) and ctl.seated(session).structured()
 
 
 def _solo(m):
@@ -345,7 +389,7 @@ def _recover(ctl, m, unit, given, raw, why):
     if m["recoveries"] > RECOVERIES:
         _block(ctl, m, f"{unit} did not give a usable {ASKED[m['phase']][1]}: {why}")
     session = ctl.store.load()["roles"][unit]
-    again = m["phase"] != "BLOCKED" and ctl.agent.has_session(session) and not ctl.stop_unit(unit)
+    again = m["phase"] != "BLOCKED" and ctl.seated(session).has_session(session) and not ctl.stop_unit(unit)
     if again:
         m.update(asked=True, asked_at=ctl.clock())
     save(ctl.p.state, m)                        # recorded before the answer is discarded
@@ -355,10 +399,20 @@ def _recover(ctl, m, unit, given, raw, why):
     _ask(ctl, m, unit, ctl.p.state / "missions" / m["id"] / "out" / ASKED[m["phase"]][1], session, resume="Your answer could not be read.")
 
 
+def _fits(output, prompt):
+    """The question itself or, when it is too long for an argument, where to read it whole."""
+    if len(prompt.encode()) <= ARGUMENT:
+        return prompt
+    asked = output.parent / "question.md"
+    asked.unlink(missing_ok=True)
+    asked.write_text(prompt)
+    return f"Your whole task is in the file {asked}. Read all of it, to its last line, in parts if need be, before anything else. Then do what it says.\nMISSION-OUTPUT: {output}"
+
+
 def _ask(ctl, m, unit, output, session, resume=False):
-    native = _native(ctl, m)
+    native = _native(ctl, m, session)
     form = {"schema": answers.schema(m["phase"], research.applies(m), _solo(m), bool(m.get("replan")), native=True)} if native else {}
-    argv = ctl.agent.reviewer(session, _prompt(ctl, m, unit, output, native), **({"resume": resume} if resume else {}), **form)
+    argv = ctl.seated(session).reviewer(session, _fits(output, _prompt(ctl, m, unit, output, native)), **({"resume": resume} if resume else {}), **form)
     argv = ctl.wrap(argv, [output.parent])
     ctl.launch(unit, "top", ["sh", "-c", SAVED, str(_said_file(ctl, m, session)), session, *argv] if native else argv, ctl.p.repo, session)
 
@@ -392,7 +446,9 @@ def _prompt(ctl, m, unit, output, native=False):
                "Use `questions` ONLY for a genuine product decision that the mission and the code do not settle; "
                "otherwise leave it empty and decide yourself. Do not plan tasks and do not write code. Every acceptance "
                "item must be checkable here: no network, nothing can be installed, only the standard library and the "
-               f"project's own test command, which already passes: {profiles.load(ctl.p.state).get('test', '')}")
+               f"project's own test command, {'which has no test to run yet' if m.get('foundation') else 'which already passes'}: {profiles.load(ctl.p.state).get('test', '')}")
+        if m.get("foundation") and not research.applies(m):
+            ask += _founding(ctl)
         if research.applies(m):
             ask += f"\n{research.framing()}"
         else:
@@ -411,6 +467,8 @@ def _prompt(ctl, m, unit, output, native=False):
                f"not share files; a task that needs another's code names it in deps. {TASK_RULES} {LIMITS}\n"
                f"{_blocked_tasks(ctl, m) + (_open(m) if m.get('refused') else '') if m.get('replan') else _refusal(m)}Project profile: {json.dumps(profiles.load(ctl.p.state)['name'])}\n"
                f"The owner's words above win over this specification.\n## Specification\n{json.dumps(wanted(m), ensure_ascii=False)}")
+        if m.get("foundation") and not m["tasks"]:
+            ask += _founding(ctl)
         if m.get("findings"):
             ask += "\n## What the CTO found in the code (check what you rely on)\n" + "\n".join(f"- {x}" for x in m["findings"])
     else:
@@ -449,6 +507,25 @@ def _prompt(ctl, m, unit, output, native=False):
     parts += [ask, "Give the answer once, whole, with the StructuredOutput tool, then stop. Write no file." if native else
               f"Write only that JSON to the file below, then stop.\nMISSION-OUTPUT: {output}"]
     return "\n\n".join(parts)
+
+
+def _founding(ctl):
+    profile = profiles.load(ctl.p.state)
+    return (f"\nTHIS PROJECT HAS NO TESTS YET ({profile['name']}; tests are files like {', '.join(profile.get('tests', []))}). The first task builds the smallest part "
+            "that works, with the build files it needs and the first real tests of it: it is the only task without deps, it has "
+            '"tdd": {"required": true}, and every other task depends on it, directly or not. Tests that would pass without the code are refused.')
+
+
+def _unfounded(m, items):
+    """Why this plan does not give a project without tests its first ones, or ""."""
+    if not m.get("foundation") or m["tasks"] or research.applies(m):
+        return ""
+    roots = [i for i in items if not i["deps"]]
+    if len(roots) != 1:
+        return f"this project has no tests yet: one task brings the first ones and is the only one without deps, not {len(roots)}"
+    if not (roots[0]["contract"].get("tdd") or {}).get("required"):
+        return f"task {roots[0]['id']} brings the first tests of this project: it needs \"tdd\": {{\"required\": true, \"tests\": [globs]}}"
+    return ""
 
 
 def _already_run(ctl, m, tasks):
@@ -743,6 +820,8 @@ def _planned(ctl, m, reply, by="PRINCIPAL_ENGINEER"):
         wrong.append(f"ids already used in this mission, give new ones: {', '.join(used)}")
     if wrong:                                   # all of them: the PE has few attempts
         raise ValueError("; ".join(wrong))
+    if why := _unfounded(m, items):
+        raise ValueError(why)
     if _critical(m) and (loose := [i["id"] for i in items if not (i["contract"].get("tdd") or {}).get("required")
                                    and not all(quality.is_document(s) for s in i["scope"])]):
         raise ValueError(f"this mission is critical: code needs \"tdd\": {{\"required\": true, ...}} in {', '.join(loose)}")
@@ -850,9 +929,11 @@ def _elsewhere(ctl, m):
 
 def defaults(profile):
     """Commands of the gates when the owner configured none: the project profile's own."""
-    report = 'export DTE_REPORT="$(mktemp -d)/report.xml"; '
-    return {"python": {"QA": [report + profile.get("test", "")], "DEVOPS": [c["run"] for c in profile.get("checks", [])]},
-            "rust": {"QA": ["cargo test --offline"], "DEVOPS": ["cargo build --offline -q"]}}.get(profile["name"], {})
+    if not profile or not profile.get("test"):
+        return {}
+    here = shlex.quote(str(Path(__file__).parent))             # the converters and the count, read-only in every sandbox
+    qa = (f'export DTE_CRITERIA={here} DTE_REPORT="$(mktemp -d)/report.xml"; ( {profile["test"]} ) && python3 -I "$DTE_CRITERIA/counted.py"')
+    return {"QA": [qa], "DEVOPS": [c["run"] for c in profile.get("checks", [])]}
 
 
 def _suite(ctl, m):
@@ -884,7 +965,10 @@ def _judge(ctl, m):
         ctl.records.handoff(role, following, m["id"], gates[role]["state"], sha, "", "automatic check",
                             "" if gates[role]["state"] in (quality.PASS, quality.NOT_APPLICABLE) else gates[role]["evidence"][:300])
     if blocking := [f"{k}={g['state']}" for k, g in gates.items() if g["state"] not in (quality.PASS, quality.NOT_APPLICABLE)]:
-        return _block(ctl, m, f"gates not passed on {sha[:12]}: {', '.join(blocking)}")
+        hint = ""
+        if gates["DEVOPS"]["state"] == quality.NOT_RUN:
+            hint = ". Nothing here says how this project is built: `dte release check DEVOPS \"COMMAND\"` (or `--na REASON`), then `dte retry`"
+        return _block(ctl, m, f"gates not passed on {sha[:12]}: {', '.join(blocking)}{hint}")
     keep(ctl.p.repo, f"refs/dte/releases/{m['id']}", sha)          # local release: a ref, nothing remote
     m.pop("findings_asked", None); m.pop("noticed", None)
     _enter(m, "FINAL")
@@ -950,6 +1034,7 @@ def report(p, tasks):
         return "no mission yet: `dte run \"what you want\"`"
     lines = [f"{'research ' if research.applies(m) else ''}mission {m['id']} [{m['phase']}] on {m['branch']}: {m['text'][:200]}"]
     lines += [f"  mode: {m['mode']} (up to {modes.WORKERS[m['mode']]} workers): {m['mode_why']}"] if m.get("mode") else []
+    lines += [f"  foundation: {m['foundation']}; the first task brings the tests"] if m.get("foundation") else []
     lines += [f"  why: {m['why']}"] if m["why"] else []
     lines += [f"  question: {q}" for q in m.get("questions", [])]
     lines += [f"  objective: {m['spec']['objective'][:200]}"] if m.get("spec") else []

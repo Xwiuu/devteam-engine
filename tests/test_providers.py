@@ -95,22 +95,38 @@ def test_discovery_and_version_of_installed_and_missing_clis(tmp_path, monkeypat
     assert kimi.availability() == (False, "not installed")
 
 
+def command(name, model=None, **k):
+    argv = providers.adapter(name, model=model).worker("sid", "PROMPT", False, **k)
+    assert argv[:2] == ["/usr/bin/python3", "-I"] and argv[3:5] == [name, "sid"] and argv[6] == "--" and providers.provider_of(argv) == name
+    assert argv[5] == ("" if name == "agy" else "PROMPT")           # to its stdin
+    return argv[7:]
+
+
 @pytest.mark.parametrize("name,expected", [
-    ("codex", ["codex", "--model", "M", "PROMPT"]),
-    ("kilo", ["kilo", "--model", "M", "--prompt", "PROMPT"]),
-    ("opencode", ["opencode", "--model", "M", "--prompt", "PROMPT"]),
-    ("kimi", ["kimi", "--model", "M", "--prompt", "PROMPT"]),
-    ("agy", ["agy", "--model", "M", "--prompt-interactive", "PROMPT"]),
+    ("codex", ["codex", "exec", "--json", "--skip-git-repo-check", "--model", "M", "-"]),
+    ("kilo", ["kilo", "run", "--format", "json", "--auto", "--model", "M"]),
+    ("opencode", ["opencode", "run", "--format", "json", "--auto", "--model", "M"]),
 ])
-def test_start_passes_the_task_as_a_launch_argument(name, expected):
+def test_start_runs_the_headless_form_through_the_recorder(name, expected):
+    assert command(name, "M") == expected
     a = providers.adapter(name, model="M")
-    assert a.worker("sid", "PROMPT", False) == expected
-    assert not a.has_session("sid") and "resume" not in a.capabilities         # never claim what was not verified
-    assert a.failure("sid", 0) is None and a.usage("sid") is None
+    assert not a.has_session("sid") and a.failure("sid", 0) is None and a.usage("sid") is None      # nothing recorded, nothing claimed
+
+
+def test_antigravity_gets_its_prompt_last_and_never_spends_credits():
+    argv = command("agy", "M", writable=["/state/outbox/T1"])
+    assert argv[-1] == "--print=PROMPT" and argv[argv.index("--add-dir") + 1] == "/state/outbox/T1"
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"useG1Credits": False}
+
+
+def test_kimi_is_only_for_a_person_at_its_terminal():
+    kimi = providers.adapter("kimi", model="M")
+    assert "worker" not in kimi.capabilities and "review" not in kimi.capabilities and providers.SPECS["kimi"].attended
+    assert kimi.role("s", "DEVOPS", False) == ["kimi", "-m", "M"]
 
 
 def test_no_model_configured_means_the_cli_default():
-    assert providers.adapter("codex").worker("s", "P", False) == ["codex", "P"]
+    assert "--model" not in command("codex")
 
 
 def test_ollama_is_not_an_executor():
@@ -194,9 +210,5 @@ def test_reviewer_ignores_user_customisations_that_a_worker_could_have_written()
     assert "--safe-mode" in argv and argv[-1] == "PROMPT" and argv[1:3] == ["--session-id", "sid"]
 
 
-def test_a_cli_with_its_own_sandbox_is_told_where_the_worker_must_write():
-    """Seen with the real Codex: its workspace-write sandbox refused the DTE outbox, so there was no handoff."""
-    assert providers.adapter("codex").worker("s", "P", False, writable=["/state/outbox/T1"]) == \
-        ["codex", "--add-dir", "/state/outbox/T1", "P"]
-    assert providers.adapter("kilo").worker("s", "P", False, writable=["/x"]) == ["kilo", "--prompt", "P"]
+def test_claude_has_no_extra_directories_to_be_told_of():
     assert Claude("m").worker("s", "P", False, writable=["/x"])[-3:] == ["--model", "m", "P"]

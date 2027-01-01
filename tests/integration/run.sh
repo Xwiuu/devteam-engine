@@ -20,7 +20,7 @@ one() {
   [ "${KEEP:-0}" = 1 ] || podman rm -f -t 0 "$c" >/dev/null
   return $rc
 }
-[ $# -gt 0 ] || set -- 1 2 3 4 5 6
+[ $# -gt 0 ] || set -- 1 2 3 4 5 6 7 8
 for part in "$@"; do (one "$part" >"$out/$part.log" 2>&1; echo $? >"$out/$part.rc") & done
 wait
 rc=0

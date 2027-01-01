@@ -1,5 +1,5 @@
 //! One consistent picture of a project, read from the controller's own records. What a record does not say stays
-//! None: the screens show "-" for it, never zero or a guess.
+//! None: the screens show "N/A" for it, never zero or a guess.
 use crate::json::{self, clean, count, strings, text, Value};
 use crate::procs::{self, Host, Sample, Sampler};
 use crate::scheduler::{self, truthy, Item};
@@ -99,6 +99,14 @@ pub struct Api {
     pub unpriced: u64,
 }
 
+/// Who a session was given to: the role, the provider and the model asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seat {
+    pub role: String,
+    pub provider: String,
+    pub model: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct World {
     pub demo: bool,
@@ -124,6 +132,9 @@ pub struct World {
     pub caps: (Option<u64>, Option<u64>, Option<f64>),
     pub limits: Vec<Limit>,
     pub sessions: HashMap<String, Session>,
+    pub seats: HashMap<String, Seat>,
+    /// The owner's first choice for each role; empty without a team.
+    pub team: HashMap<String, Seat>,
     pub sample: Sample,
     pub host: Host,
     pub lessons: Option<usize>,
@@ -275,6 +286,7 @@ fn header_limits(record: &Value) -> Vec<Limit> {
         };
         if let Some((name, used)) = found {
             out.push(Limit {
+                provider: "claude".into(),
                 name: clean(name).replace("unified-", "").replace('-', " "),
                 used_percent: used,
                 resets_at: number(&format!("anthropic-ratelimit-{}-reset", name)),
@@ -322,6 +334,12 @@ impl Reader {
         w.tasks = ledger["tasks"].as_object().map(|o| o.iter().map(|(k, t)| task(k, t)).collect()).unwrap_or_default();
         w.next = scheduler::ready(&w.tasks.iter().map(|t| t.item.clone()).collect::<Vec<_>>()).0;
         w.roles = ledger["roles"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((clean(k), v.as_str()?.into()))).collect()).unwrap_or_default();
+        w.seats = (ledger["seats"].as_object().into_iter().flatten())
+            .map(|(id, s)| (id.clone(), Seat { role: text(s, "role"), provider: text(s, "provider"), model: text(s, "model") }))
+            .collect();
+        w.team = (load("team.json").unwrap_or_default().as_object().into_iter().flatten())
+            .map(|(role, s)| (clean(role), Seat { role: clean(role), provider: text(s, "provider"), model: text(s, "model") }))
+            .collect();
         w.reviewing = text(&ledger, "reviewing");
         w.consulting = text(&ledger, "mission_unit");
         w.admission = text(&ledger, "admission");
@@ -383,13 +401,13 @@ impl Reader {
             if l.resets_at.is_some_and(|r| r <= w.now) {
                 continue;
             }
-            match w.limits.iter_mut().find(|k| k.name == l.name && k.source == l.source) {
+            match w.limits.iter_mut().find(|k| k.provider == l.provider && k.name == l.name && k.source == l.source) {
                 Some(k) if k.at < l.at => *k = l,
                 Some(_) => {}
                 None => w.limits.push(l),
             }
         }
-        w.limits.sort_by(|a, b| (a.source, &a.name).cmp(&(b.source, &b.name)));
+        w.limits.sort_by(|a, b| (&a.provider, a.source, &a.name).cmp(&(&b.provider, b.source, &b.name)));
         w.api = load("api-usage.json").map(|u| Api {
             requests: count(&u, "requests").unwrap_or(0),
             tokens: count(&u, "tokens").unwrap_or(0),

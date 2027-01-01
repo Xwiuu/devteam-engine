@@ -75,9 +75,9 @@ def _share(facts, key):
     return _sampled(len(found), value=round(sum(v for v, _ in found) / whole, 3)) if whole else None
 
 
-def _tokens(facts, adapters, reviewer):
+def _tokens(facts, adapters, reviewer, seats={}):
     def of(chosen):
-        return [tokens.session(adapters.get(p), s) for f in chosen for agent, p, s in tokens.sessions(f["t"])
+        return [tokens.session(adapters.get(p), s) for f in chosen for agent, p, s in tokens.sessions(f["t"], seats)
                 if (agent != "WORKER") == reviewer]
     entries, whole = of(facts), [f for f in facts if f["integrated"]]
     if not entries:
@@ -88,7 +88,7 @@ def _tokens(facts, adapters, reviewer):
     return {"total": tokens.total(entries), "per_integrated": mean}
 
 
-def _summary(facts, adapters):
+def _summary(facts, adapters, seats={}):
     known = [f["first_pass"] for f in facts if f["first_pass"] is not None]
     spans = [f["span"][1] - f["span"][0] for f in facts if f["span"]]
     counted = {k: [f["rework"][k] for f in facts if f["rework"][k] is not None] for k in REWORK}
@@ -101,7 +101,7 @@ def _summary(facts, adapters):
             "duration_s": _sampled(len(spans), median=round(statistics.median(spans), 1), min=round(min(spans), 1),
                                    max=round(max(spans), 1)) if spans else None,
             "review_share": _share(facts, "review_s"), "integration_share": _share(facts, "integration_s"),
-            "tokens": {"worker": _tokens(facts, adapters, False), "review": _tokens(facts, adapters, True)},
+            "tokens": {"worker": _tokens(facts, adapters, False, seats), "review": _tokens(facts, adapters, True, seats)},
             "rework": {k: sum(v) if v else None for k, v in counted.items()}}
 
 
@@ -126,8 +126,8 @@ def collect(state, adapters):
         if f["group"]:
             groups.setdefault(f["group"], []).append(f)
     m = _json(Path(state) / "mission.json")
-    return {"project": _summary(list(facts.values()), adapters),
-            "providers": {name: _summary(found, adapters) for name, found in sorted(groups.items())},
+    return {"project": _summary(list(facts.values()), adapters, data.get("seats", {})),
+            "providers": {name: _summary(found, adapters, data.get("seats", {})) for name, found in sorted(groups.items())},
             "not_started": sum(not f["group"] for f in facts.values()), "parallelism": _parallelism(facts.values()),
             "sessions": tokens.account(data, adapters)["providers"], "api_usage": _json(Path(state) / "api-usage.json"),
             "mission": m and {"id": m.get("id"), "phase": m.get("phase"),

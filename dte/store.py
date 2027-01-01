@@ -33,8 +33,12 @@ def check_moves(before, fields):
 def read_regular(path, limit=1 << 20):
     """Bytes of a file someone else wrote, or None. Only regular files: a fifo or link would block or redirect."""
     try:
-        info = Path(path).lstat()
-        return Path(path).read_bytes() if stat.S_ISREG(info.st_mode) and info.st_size <= limit else None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:              # what was opened is what is judged: the name may already mean something else
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            data = f.read(limit + 1)
+            return data if len(data) <= limit else None
     except OSError:
         return None
 
