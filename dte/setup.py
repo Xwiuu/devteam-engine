@@ -1,10 +1,10 @@
 """Where a folder stands on its way to a first mission, as data: each step with its state and the one command that settles it. `dte tui`
 shows it and runs those commands; it decides nothing itself. Looking changes nothing and calls no provider."""
-import json, os, shutil, subprocess, time
+import contextlib, json, os, shutil, subprocess, time
 from pathlib import Path
 
 from . import bootstrap, broker, guard, mission, policy, profiles, providers, team
-from .project import Project, ProjectError, base as state_base
+from .project import Project, ProjectError, base as state_base, holds_home
 from .sandbox import TOOLS
 from .store import Store, read_regular
 
@@ -32,8 +32,17 @@ def steps(where):
     out.append(step("tools", "Programs", TODO if missing or not confined else DONE,
                     f"install: {', '.join(missing)}" if missing else "git, herdr, claude and bubblewrap" if confined else
                     "bubblewrap cannot confine agents here: install it, or allow unprivileged user namespaces"))
-    out.append(step("repository", "Git repository", DONE if found["repository"] else TODO, found["root"] if found["repository"] else
-                    f"{found['root']} is not a Git repository", act("Create one here", "new", found["root"])))
+    root, outer = found["root"], found.get("outer")
+    if holds_home(root) or ".git" in Path(root).parts or outer and (Path(root) / ".git").exists():
+        said, offer = f"{root} is part of your HOME's repository, or is or contains HOME, and is never a project: open or create another folder (x, Projects)", []
+        with contextlib.suppress(ProjectError):                        # registered by an earlier version
+            old = Project.open(root, ending=True)
+            said = f"{old.repo} holds your HOME and was registered by an earlier version: stop its team, take the trust back, and use another folder (x, Projects)"
+            offer = [act("Stop its team", "stop")] + ([act("Take the trust back", "trust", "--revoke")] if policy.load(old.state)["trusted"] else [])
+    else:
+        said = root if found["repository"] else f"{root} is not a Git repository" + (f" of its own ({outer} holds your HOME and is not used)" if outer else "")
+        offer = [act("Create one here", "new", root, warn=f"{root} becomes a repository of its own; {outer} is not touched" if outer else "")]
+    out.append(step("repository", "Git repository", DONE if found["repository"] else TODO, said, *offer))
     loose, n = found["loose"], len(found["loose"])
     if found["commits"]:
         first = (DONE, "the project has a history", [])
@@ -55,9 +64,9 @@ def steps(where):
                 return None, out
     rules = policy.load(p.state) if p else policy.DEFAULTS
     out.append(step("trust", "Trust", DONE if rules["trusted"] else TODO if found["commits"] else WAIT,
-                    "agents may run this repository's code, confined" if rules["trusted"] else
-                    "agents will run the code of this repository, inside the sandbox: only you can allow that",
-                    act("Trust this repository", "setup", "trust", warn="agents will run its code, confined")))
+                    f"agents may run the code of {root}, confined" if rules["trusted"] else
+                    f"agents will run the code of {root}, inside the sandbox: only you can allow that" if found["repository"] else "after the repository",
+                    act("Trust this repository", "setup", "trust", warn=f"{root}\nAgents will run the code in this folder, confined")))
     profile = profiles.load(p.state) if p else None
     guessed = bootstrap.language(found["root"]) if found["commits"] else ""
     empty = found["commits"] and not profile and not guessed
@@ -80,12 +89,24 @@ def steps(where):
     out.append(step("login", "Claude sign-in", DONE if signed else TODO, "stored for DTE only; agents never see it" if signed else
                     "the official `claude setup-token` in your browser; the token stays outside the sandbox", act("Sign in", "login", terminal=True)))
     chosen = team.load(p.state) if p else {}
+    cap, others = rules["api_max_usd"], sorted(({s["provider"] for e in chosen.values() for s in (e, *e["fallback"])} | {n for n, c in providers.load(p.state).items() if c["authorized"]}) - {"claude"}) if p else []
+    spend = step("budget", "Spending limit", DONE if p else WAIT, (f"US$ {cap:g} for the whole project, at list price" if cap else "none: calls to Claude have no limit in US$")
+                 + (f". Not covered: {', '.join(others)}, whose cost DTE cannot measure or limit" if others else ". Claude only") if p else "after the first commit")
+    spend["actions"] = [act("Set the limit", "policy", "set", "api_max_usd", ask="US$ for the whole project, at list price, Claude only, such as 0.50 (0: no limit)")] if p else []
+    out.append(spend)
     out.append(step("team", "Team", DONE, f"{len({e['provider'] for e in chosen.values()})} provider(s) in {len(chosen)} roles" if chosen else
                     "Claude in every role (change it in Team)"))
     return p, out
 
 
-def qualified(state, name, cfg, down):
+def spending(name, adapter, cap):
+    """What DTE knows, and can stop, of what a provider costs."""
+    if name == "claude":
+        return f"measured; stops at US$ {cap:g}" if cap else "measured; no limit set"
+    return "US$ not measured, no limit (tokens as it reports)" if "usage" in adapter.capabilities else "not measured, no limit"
+
+
+def qualified(state, name, cfg, down, cap=0):
     """What can be said of one provider without running it on anything."""
     spec, adapter = providers.SPECS[name], providers.adapter(name, cfg.get("model"), state)
     there, why = adapter.availability()
@@ -98,7 +119,7 @@ def qualified(state, name, cfg, down):
     return {"id": name, "label": spec.label, "installed": bool(adapter.discover()), "signed_in": signed, "ready": there and not paused, "why": f"paused: {entry['class']}" if paused else why,
             "authorized": bool(cfg["authorized"]), "protection": spec.protection, "attended": spec.attended, "evidence": spec.evidence,
             "models": list(spec.models), "login": ["login"] if name == "claude" else ["provider", "login", name] if name in SIGN_IN else [],
-            "onboarding": spec.onboarding, "usage": "usage" in adapter.capabilities}
+            "spending": spending(name, adapter, cap), "onboarding": spec.onboarding, "usage": "usage" in adapter.capabilities}
 
 
 def projects():
@@ -120,9 +141,9 @@ def state(where):
     p, found = steps(where)
     root = p.state if p else state_base() / "none"
     down = Store(p.state).load().get("down", {}) if p else {}
-    settings = providers.load(root)
+    settings, cap = providers.load(root), policy.load(root)["api_max_usd"]
     return {"repo": str(p.repo) if p else str(where), "state": str(p.state) if p else "", "ready": all(s["state"] == DONE for s in found), "steps": found,
-            "providers": [qualified(root, n, c, down) for n, c in settings.items()], "roles": list(team.ROLES),
+            "providers": [qualified(root, n, c, down, cap) for n, c in settings.items()], "roles": list(team.ROLES),
             "team": team.load(root), "presets": list(team.presets(root)), "max_text": mission.MAX_TEXT, "projects": projects(),
             "mission": {k: v for k, v in (mission.load(p.state) or {}).items() if k in ("id", "phase", "questions", "why", "kind")} if p else {}}
 

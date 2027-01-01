@@ -322,7 +322,7 @@ class Controller:
     def permanent(self):
         sessions = self.store.load().get("roles") or {r: str(uuid.uuid4()) for r, _ in ROLES}
         self.store.meta(roles=sessions)
-        snap, panes, duplicated, failing = self.procs.snapshot(), self.panes(), [], []
+        snap, panes, duplicated, failing = self.procs.snapshot(), self.panes(), [], {}
         starts = self.store.load().get("role_starts", {})
         for role, row in ROLES:
             data = self.store.load()
@@ -339,13 +339,15 @@ class Controller:
                 continue
             recent = [at for at in starts.get(role, []) if self.clock() - at < ROLE_WINDOW_S]
             if len(recent) >= ROLE_STARTS:
-                failing.append(role)
+                failing[role] = f"ended {len(recent)} times in a few minutes"
                 continue
-            seat, _ = self.staff(identity.canonical(role), {"interactive"})
-            if not seat and not self.team(identity.canonical(role)):
-                seat = {"provider": "claude", "model": None}        # an idle pane asks nothing of a provider that is down
+            seat, why = self.staff(identity.canonical(role), {"interactive"})
+            if not seat:                                    # an idle pane asks nothing of a provider that is only paused
+                able = lambda a: not router.refusal(router.Candidate(a.name, self.registry()[a.name], a.capabilities, *a.availability()), {"interactive"})
+                chosen = self.team(identity.canonical(role))
+                seat = next((s for s in chosen if not s["refused"] and able(self.adapters[s["provider"]])), None) if chosen else {"provider": "claude", "model": None}
             if not seat:
-                failing.append(role)
+                failing[role] = why[:200]
                 continue
             starts[role] = [*recent, self.clock()]
             self.store.meta(role_starts=starts)
@@ -363,7 +365,7 @@ class Controller:
                 self.store.event("project", "role-failed", f"{role}: {e}"[:200])
                 continue
             self.store.event("project", "role-started", role)
-        self.store.meta(duplicated_roles=duplicated, failing_roles=failing)
+        self.store.meta(duplicated_roles=duplicated, failing_roles=[*failing], failing_why=failing)
 
     def dispatch(self):
         tasks = self.tasks()

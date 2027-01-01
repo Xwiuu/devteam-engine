@@ -1,5 +1,5 @@
 """Which repository this is, and where its state lives. Nothing is assumed: `dte init` opts a repository in."""
-import hashlib, json, os, re
+import contextlib, hashlib, json, os, pwd, re
 from dataclasses import dataclass
 from pathlib import Path
 from .gitio import git, GitError
@@ -13,6 +13,44 @@ def base():
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state").resolve() / "dte"
 
 
+def _homes():
+    """HOME and every folder above it; the account's HOME too, whatever $HOME says."""
+    homes = {Path.home()}
+    with contextlib.suppress(KeyError):
+        homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    return [d for h in homes for d in (h.resolve(), *h.resolve().parents)]
+
+
+def holds_home(path):
+    """Is this folder the owner's HOME, or one above it? Such a repository is never a project: an agent's copy of it would hold the owner's life.
+    Compared as files, so that another name of the same folder does not pass."""
+    for d in _homes():
+        with contextlib.suppress(OSError):
+            if os.path.samefile(d, path):
+                return True
+    return False
+
+
+def home_repository(top, common):
+    """The folder of the repository that holds HOME, when the checkout `top`, whose Git data is in `common`, is that one or a part of it: a linked
+    worktree holds the same files, and work in it, or in a submodule, is written into the same `.git`. Otherwise None."""
+    if holds_home(top):
+        return str(top)
+    for d in _homes():
+        data = d / ".git"
+        with contextlib.suppress(OSError):
+            if data.is_file():
+                mark, _, where = data.read_text(errors="replace").partition("gitdir:")
+                if mark or not where.strip():
+                    continue                               # broken: git finds no repository there either
+                data = d / where.strip()
+            if (shared := data / "commondir").is_file():     # HOME is itself a linked worktree: what it shares counts
+                data /= shared.read_text(errors="replace").strip()
+            if data.exists() and Path(common).resolve().is_relative_to(data.resolve()):
+                return str(d)
+    return None
+
+
 @dataclass(frozen=True)
 class Project:
     repo: Path
@@ -24,13 +62,19 @@ class Project:
         return f"dte-{self.id}"
 
     @staticmethod
-    def locate(start):
+    def locate(start, ending=False):
+        """`ending`: only to stop, or take back, what an earlier version began where no project may be."""
         try:
             repo = Path(git(start, "rev-parse", "--show-toplevel")).resolve()
+            common = git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
         except (GitError, FileNotFoundError):
             raise ProjectError(f"{start} is not a git repository") from None
         slug = re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-")[:20] or "repo"
         pid = f"{slug}-{hashlib.sha256(str(repo).encode()).hexdigest()[:8]}"
+        if not ending and (owner := home_repository(repo, common)):
+            old = " An earlier version registered it: `dte stop` and `dte trust --revoke` still work here." if (base() / pid / "project.json").exists() else ""
+            raise ProjectError(f"{repo}: the Git repository of {owner} is or contains your HOME: it is never a DTE project. "
+                               f"Start one in a folder of its own: in it, `dte new .`{old}")
         return Project(repo, base() / pid, pid)
 
     def roots(self):
@@ -51,8 +95,8 @@ class Project:
         return p
 
     @classmethod
-    def open(cls, start):
-        p = cls.locate(start)
+    def open(cls, start, ending=False):
+        p = cls.locate(start, ending)
         try:
             known = json.loads((p.state / "project.json").read_text())
         except FileNotFoundError:

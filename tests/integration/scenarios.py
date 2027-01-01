@@ -608,7 +608,9 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
          f"cd {repo} && PATH={ENV['PATH']} PYTHONPATH={PKG} DTE_CLAUDE_BIN={ENV['DTE_CLAUDE_BIN']} DTE_CLAUDE_TOKEN_FILE={token} python3 -m dte tui")
     try:
         assert until(lambda: "is not a Git repository" in screen(), 20), screen()
-        press("Enter", then="Trust this repository"); press("Enter", then="are you sure?"); press("y", then="agents may run this repository")
+        press("Enter", then="Trust this repository"); press("Enter", then="are you sure?")
+        assert str(repo) in screen(), screen()                # which folder, before the answer
+        press("y", then=f"agents may run the code of {repo}")
         # lab only: this container has no systemd, and the fakes live outside the sandbox
         for rule in (("set", "memory_max_mib", "0"), ("set", "tasks_max", "0"), ("allow-write", str(FAKE)), ("allow-read", str(HOME / "bin")), ("allow-read", str(PKG / "tests"))):
             dte("policy", *rule, cwd=repo)

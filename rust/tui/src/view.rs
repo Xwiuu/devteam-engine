@@ -59,6 +59,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     let all = f.area();
     if all.width < 36 || all.height < 8 {
+        app.cut = true; // no window is drawn here, so no question can be answered
         f.render_widget(Paragraph::new(format!("{}{}", if app.world.demo { "DEMO " } else { "" }, phase(&app.world))).wrap(Wrap { trim: true }), all);
     } else {
         let [head, tabs, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(all);
@@ -333,14 +334,15 @@ fn summary(f: &mut Frame, app: &App, area: Rect) {
         gates.push(Span::from(format!("CTO:{}", m.decision)).fg(state_color(&m.decision)).bold());
     }
     f.render_widget(Line::from(gates), rows[1]);
-    f.render_widget(Line::from(vec![Span::from("spent ").fg(DIM), Span::from(spent(w))]), rows[2]);
+    f.render_widget(Line::from(vec![Span::from("spent ").fg(DIM), Span::from(spent(w, &app.unpriced()))]), rows[2]);
     f.render_widget(Line::from(vec![Span::from("limits ").fg(DIM), Span::from(limits_line(w))]), rows[3]);
 }
 
-fn spent(w: &World) -> String {
+fn spent(w: &World, others: &[String]) -> String {
     let Some(a) = &w.api else { return "N/A (no request recorded)".into() };
     let cap = w.caps.2.map(|c| format!(" of ${c:.2}")).unwrap_or_default();
-    format!("{} tokens, {}{cap} at list price", count(a.tokens), or_dash(a.usd, |u| format!("${u:.4}")))
+    let only = if others.is_empty() { String::new() } else { format!(" (not {})", others.join(", ")) };
+    format!("{} tokens, {}{cap} at list price{only}", count(a.tokens), or_dash(a.usd, |u| format!("${u:.4}")))
 }
 
 fn limits_line(w: &World) -> String {
@@ -595,11 +597,19 @@ fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
 // ---- usage
 fn usage(f: &mut Frame, app: &App, body: Rect) {
     let w = &app.world;
-    let [top, middle, bottom] = Layout::vertical([Constraint::Length(6), Constraint::Length(w.limits.len().max(1) as u16 + 3), Constraint::Fill(1)]).areas(body);
+    let others = app.unpriced();
+    let [top, middle, bottom] =
+        Layout::vertical([Constraint::Length(if others.is_empty() { 6 } else { 7 }), Constraint::Length(w.limits.len().max(1) as u16 + 3), Constraint::Fill(1)])
+            .areas(body);
     let block = panel("this project, counted by the broker");
     let inner = block.inner(top);
     f.render_widget(block, top);
-    let rows: [Rect; 4] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
+    let rows: [Rect; 5] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
+    if !others.is_empty() {
+        let said = format!("Claude only. Not measured and not limited in US$: {}", others.join(", "));
+        f.render_widget(Line::from(said).fg(Color::Yellow), rows[4]);
+    }
     match &w.api {
         None => f.render_widget(Line::from("N/A: no request recorded").fg(DIM), rows[0]),
         Some(a) => {

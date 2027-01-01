@@ -18,8 +18,8 @@ specifies, plans, builds and reviews it. Then the controller, which is a program
 before any of it counts. You decide what gets merged.
 
 > [!WARNING]
-> **3.1.0rc1 is experimental.** It was tested with simulated agents only: no real mission has run with this version, and no provider other than
-> Claude has ever worked for it with a real model. Autonomous delivery is not qualified.
+> **3.1.0rc2 is experimental.** It fixes what the one small real mission of rc1 found, and was itself tested with simulated agents only.
+> In that mission Claude and Codex worked with real models, and the operator had to step in once. Autonomous delivery is not qualified.
 > See [what is proven, simulated and pending](docs/guide/limitations.md).
 
 ![The Command Center: a CTO, a Principal Engineer, four developers and the gates, with their state, model, context and cost](docs/assets/demo.gif)
@@ -31,16 +31,16 @@ before any of it counts. You decide what gets merged.
 **Just look.** On Linux x86-64 the demo needs no install, no account and no model:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz.sha256
-sha256sum -c dte-3.1.0rc1.tar.gz.sha256 && tar xzf dte-3.1.0rc1.tar.gz
-./dte-3.1.0rc1/bin/dte-tui --demo        # q quits
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz.sha256
+sha256sum -c dte-3.1.0rc2.tar.gz.sha256 && tar xzf dte-3.1.0rc2.tar.gz
+./dte-3.1.0rc2/bin/dte-tui --demo        # q quits
 ```
 
 **Install it.** No root, no Python packages:
 
 ```sh
-./dte-3.1.0rc1/install.sh                # copies into ~/.local
+./dte-3.1.0rc2/install.sh                # copies into ~/.local
 dte login                                 # opens the browser; the token stays in memory
 dte doctor                                # says what is missing
 ```
@@ -59,7 +59,7 @@ mkdir my-app && cd my-app                 # or go to a repository you have
 dte tui
 ```
 
-The Command Center takes you through it, one step at a time: create or choose the project, its tests, trust, sign-in and the team.
+The Command Center takes you through it, one step at a time: create or choose the project, its tests, trust, sign-in, the team and a spending limit.
 Then press `n`, write or paste what you want, and `Ctrl+S` sends it. If the CTO has a question, it appears there and you answer there.
 
 <details><summary>The same with commands</summary>
@@ -137,10 +137,11 @@ no external audit. The [security policy](SECURITY.md) lists what is and is not c
 
 ## Cost and limits
 
-The broker stops model calls at your caps. Defaults per project: 500 requests, 20 million tokens and **no dollar cap until you set one**.
+The broker stops Claude's model calls at your caps. **What other providers cost can be neither measured nor limited in US$**; the Command Center says so
+beside each one. Defaults per project: 500 requests, 20 million tokens and **no dollar cap until you set one**.
 
 ```sh
-dte policy set api_max_usd 0.50           # estimated at list price, not what a subscription is charged
+dte policy set api_max_usd 0.50           # or "Spending limit" in the Command Center; estimated at list price, not what a subscription is charged
 dte policy set api_model haiku            # only this family; then use `dte run --model haiku` (default: sonnet)
 dte policy set memory_max_mib 4096        # per agent; there is a process limit too
 ```
@@ -154,8 +155,9 @@ loses its login, the next on your list goes on with the same branch and the same
 
 | Provider | Tested | Limits |
 |---|---|---|
-| **Claude Code** | real missions with earlier versions; simulated with this one | the caps above; your plan's limits are shown when it reports them |
-| Codex, Antigravity (`agy`), OpenCode, Kilo | **simulated only**; off until you choose them; the agent can read the login it works with | workers, memory and output tokens; the dollar cap covers Claude only |
+| **Claude Code** | real missions with earlier versions, a small one with 3.1.0rc1 | the caps above; your plan's limits are shown when it reports them |
+| Codex | one small real task, in 3.1.0rc1; off until you choose it; the agent can read the login it works with | the same as the row below |
+| Antigravity (`agy`), OpenCode, Kilo | **simulated only**; off until you choose them; the agent can read the login it works with | workers, memory and output tokens; the dollar cap covers Claude only |
 | Kimi | **simulated only**; advice roles with you present, because its terms allow interactive use only | the same |
 | Ollama | not available: it serves models and cannot work by itself | none |
 
@@ -163,7 +165,7 @@ loses its login, the next on your list goes on with the same branch and the same
 
 ## The record so far
 
-One run each, on the same Rust task, with a small model (Haiku). Single runs do not show that the engine is better than anything.
+One run each. The 3.0 rows are the same Rust task with a small model (Haiku). Single runs do not show that the engine is better than anything.
 
 | Version | Finished by itself | Hidden tests | What happened |
 |---|---|---|---|
@@ -171,7 +173,8 @@ One run each, on the same Rust task, with a small model (Haiku). Single runs do 
 | 3.0.0rc8 | no | not run | the plan came in the wrong form twice; it stopped before any code |
 | 3.0.0rc9 | no | 113/113 | the code was done; the final decision waited for ever at a permission question |
 | 3.0.0rc10 | not run | not run | that question is now refused, shown with the real Claude Code and a fake model |
-| **3.1.0rc1** | **not run** | not run | guided use, several providers, substitution: with simulated agents only |
+| 3.1.0rc1 | no | none existed | another, much smaller task in Python, with Claude (Opus, Sonnet) and Codex: approved after 7 min, for US$ 0.49 of Claude. The first final decision was cut by a cost cap, and the operator changed the model |
+| **3.1.0rc2** | **not run** | not run | fixes what that mission found; simulated agents only |
 
 Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.7 times as long and showed no better quality.
 

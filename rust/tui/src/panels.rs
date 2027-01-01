@@ -62,6 +62,7 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
             Cell::from(yes(&p["authorized"])),
             Cell::from(if text(p, "protection") == "brokered" { "hidden" } else { "visible" }),
             Cell::from(text(p, "evidence")),
+            Cell::from(text(p, "spending")),
             Cell::from(text(p, "why")),
         ]);
         if Some(n) == chosen {
@@ -70,9 +71,9 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
             row
         }
     });
-    let widths = [14, 10, 10, 8, 15, 10].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let widths = [14, 10, 10, 8, 15, 10, 27].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
     f.render_widget(
-        Table::new(rows, widths).header(header_row(&["provider", "state", "signed in", "allowed", "login to agent", "tested", ""])).block(panel("providers")),
+        Table::new(rows, widths).header(header_row(&["provider", "state", "signed in", "allowed", "login to agent", "tested", "cost", ""])).block(panel("providers")),
         b,
     );
     rows_hit(app, b, first, providers.len(), Hit::Row);
@@ -90,6 +91,8 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
         Some(_) => "tested with the real provider".into(),
         None => "DevOps, QA, Security and Release may look and advise; their gates are always the tests the controller runs itself.".into(),
     };
+    let cost = chosen.and_then(|n| providers.get(n)).map(|p| text(p, "spending")).filter(|c| !c.is_empty());
+    let about = cost.map_or(about.clone(), |c| format!("cost: {c}. {about}"));
     f.render_widget(Paragraph::new(about).fg(DIM).wrap(Wrap { trim: true }).block(panel("note")), c);
 }
 
@@ -180,12 +183,14 @@ pub fn modal(f: &mut Frame, app: &mut App, body: Rect) {
             f.render_widget(Paragraph::new(lines), inner);
         }
         Modal::Confirm { text, .. } => {
-            let inner = boxed(f, 76, 9, "are you sure?");
-            let lines = vec![
-                Line::from(text.clone()),
-                Line::default(),
-                Line::from(vec![Span::from("y").bold(), Span::from(" yes   "), Span::from("n").bold(), Span::from(" no")]),
-            ];
+            // a long path is shown whole, and the keys stay in sight
+            let said = wrapped(text, body.width.min(110).saturating_sub(4).max(1));
+            let inner = boxed(f, 110, said.len() as u16 + 5, "are you sure?");
+            app.cut = said.len() as u16 + 2 > inner.height;
+            let said = if app.cut { vec!["Too small to show it all: enlarge the window.".to_string()] } else { said };
+            let mut lines: Vec<Line> = said.into_iter().map(Line::from).collect();
+            let keys = Line::from(vec![Span::from("y").bold(), Span::from(" yes   "), Span::from("n").bold(), Span::from(" no")]);
+            lines.extend([Line::default(), keys]);
             f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
         }
         Modal::Ask { text, line, .. } => {

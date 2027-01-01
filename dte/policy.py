@@ -3,6 +3,8 @@ any CLI is answered. Publishing and deploying are never granted: the sandbox hol
 import json, os, re, time
 from pathlib import Path
 
+from .project import holds_home
+
 DEFAULTS = {"trusted": None, "read": [], "write": [], "agent_network": False, "check_network": False,
             "memory_max_mib": 4096, "tasks_max": 512,
             "api_model": "", "api_max_requests": 500, "api_max_tokens": 20_000_000, "api_max_usd": 0}
@@ -30,8 +32,8 @@ def _save(state, current):
 
 
 def trust(state, repo, revoke=False):
-    repo, home = Path(repo).resolve(), Path.home().resolve()
-    if home.is_relative_to(repo):
+    repo = Path(repo).resolve()
+    if not revoke and holds_home(repo):
         raise ValueError(f"{repo} is or contains HOME: it is never trusted as a project")
     _save(state, {**load(state), "trusted": None if revoke else {"repo": str(repo), "at": round(time.time())}})
 

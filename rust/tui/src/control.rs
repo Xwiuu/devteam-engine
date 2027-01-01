@@ -182,7 +182,7 @@ pub fn role_menu(setup: &Value, role: &str) -> Vec<(String, Do)> {
     for p in list(setup, "providers").iter().filter(|p| p["installed"] == true) {
         let (id, models) = (text(p, "id"), strings(p, "models"));
         let note = if p["ready"] == true { String::new() } else { format!("  [{}]", text(p, "why")) };
-        let seen = if exposed(&id) { "  (its login is visible to the agent)" } else { "" };
+        let seen = if exposed(&id) { "  (its login is visible to the agent; cost not limited)" } else { "" };
         for s in std::iter::once(id.clone()).chain(models.iter().map(|m| format!("{id}:{m}"))) {
             let others: Vec<String> = kept.iter().filter(|k| provider(k) != id).cloned().collect();
             choose.push((format!("{s}{seen}{note}"), Do::Job(given(&s, &others, false))));
@@ -268,10 +268,11 @@ pub fn simulated() -> Value {
   {"id":"trust","title":"Trust","state":"done","detail":"simulated: agents may run this repository's code, confined"},
   {"id":"tests","title":"Tests","state":"done","detail":"simulated: python"},
   {"id":"login","title":"Claude sign-in","state":"done","detail":"simulated"},
-  {"id":"team","title":"Team","state":"done","detail":"simulated: 2 providers in 9 roles"}],
+  {"id":"team","title":"Team","state":"done","detail":"simulated: 2 providers in 9 roles"},
+  {"id":"budget","title":"Spending limit","state":"done","detail":"simulated: US$ 0.5. Not covered: codex, whose cost DTE cannot measure or limit"}],
  "providers":[
-  {"id":"claude","label":"Claude Code","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"brokered","evidence":"simulated"},
-  {"id":"codex","label":"Codex","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"exposed","evidence":"simulated"}],
+  {"id":"claude","label":"Claude Code","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"brokered","evidence":"simulated","spending":"measured; stops at US$ 0.5"},
+  {"id":"codex","label":"Codex","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"exposed","evidence":"simulated","spending":"US$ not measured, no limit (tokens as it reports)"}],
  "roles":["CTO","PRINCIPAL_ENGINEER","REVIEWER","DEVELOPERS","DEVOPS","QA","SECURITY","RELEASE","RESEARCH_LEAD"],
  "team":{"CTO":{"provider":"claude","model":"opus"},"PRINCIPAL_ENGINEER":{"provider":"claude","model":"sonnet"},"REVIEWER":{"provider":"claude","model":"sonnet"},
   "DEVELOPERS":{"provider":"claude","model":"haiku","fallback":[{"provider":"codex","model":null,"accepted":true}]},"DEVOPS":{"provider":"claude","model":"sonnet"},

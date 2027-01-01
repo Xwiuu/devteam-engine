@@ -3,8 +3,10 @@
 | Area | State | Basis |
 |---|---|---|
 | 2.0 engine: plan, parallel work, gates, review, final decision | One real mission completed end to end with a small model (Haiku), two workers | recorded run, 2.0.0rc1 |
-| **3.1.0rc1, this version** | From an empty folder to a delivery candidate through the Command Center, in Python and in Node, and a provider replaced in the middle of a task: **all with simulated agents. No real mission has run with it** | `tests/integration`, parts 1 to 8 |
-| Codex, Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried | `tests/test_s33_providers.py`, [Providers](providers.md) |
+| **3.1.0rc2, this version** | rc1 with the faults found by its real mission fixed. **No real mission has run with it** | `tests/test_s36_home.py` |
+| 3.1.0rc1, one small real mission | In Python, through the Command Center: specification by Claude Opus, code by Codex, final decision by Claude Sonnet, `GO` in 7 minutes, US$ 0.49 of Claude counted by the broker. **Not by itself**: a cost cap cut the first final decision, and the operator changed the model. Not shown: Opus deciding, Sonnet as Principal Engineer or reviewer, a substitute taking over with real models | recorded run |
+| 3.1 flow | From an empty folder to a delivery candidate through the Command Center, in Python and in Node, and a provider replaced in the middle of a task: all with simulated agents | `tests/integration`, parts 1 to 8 |
+| Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried | `tests/test_s33_providers.py`, [Providers](providers.md) |
 | Go and Rust from an empty folder | The profiles are tested; the whole flow was not run in these languages | `tests/test_s32_setup.py` |
 | 3.0.0rc10 | rc9 with one fix: the permission question that stopped it is refused instead of asked, shown by replaying the same command in the real Claude Code with a fake model. **No real mission has run with it** | `tests/test_s09r1_network.py`, recorded replay |
 | 3.0.0rc9 | Every answer that stopped an earlier mission was replayed with simulated agents, and through the real Claude Code with a fake model. **No real mission has finished with it.** In the one that ran, the form of the specification was corrected by itself and the code passed all 113 hidden tests, but the final decision stopped at a permission question of Claude Code and never came | recorded run, `tests/test_bench08_answers.py` |
@@ -16,6 +18,8 @@
 | Command Center | Checked against its sources every 15 s of a real mission; opens the agents' real terminals and comes back. Other terminals and fonts: not tested | recorded run, `tests/test_s23_tui.py`, integration |
 | Context percentage | Seen from real sessions. It is Claude Code's own figure, shown as reported; it does not equal tokens divided by the reported window | recorded run, `tests/test_s24_telemetry.py` |
 | Subscription limits | Seen from real responses, and shown only when reported. The header names are observed convention, not a documented contract | same |
+| A home directory that is a Git repository | Refused as a project, with its worktrees and submodules. **Not recognised** when a folder above your home is also mounted somewhere else and DTE is run through that other path | `tests/test_s36_home.py` |
+| Cost of other providers | **Not measured and not limited in US$.** `api_max_usd` covers Claude only. Output tokens can be capped as the provider's own session reports them | `tests/test_s33_providers.py` |
 | Limits of other providers | Codex: read from a file whose format is not promised, and seen only in recorded form. Others: not reported | `tests/test_s33_providers.py` |
 | Model ladder and lesson recall | Rules tested; **benefit not measured** | `tests/test_s25_adaptive.py` |
 | Memory search | Lexical, not embeddings | |
@@ -23,7 +27,7 @@
 | Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
 | GitHub: CI, pull requests, releases | CI runs on GitHub: unit tests, Rust checks, licences and advisories. The integration suite runs only on the maintainer's machine. `dte issue` and `dte release` opened issues and a pull request in a test repository; their merge, tag and release steps never ran | |
 | Platforms | Linux x86-64, one Fedora host | |
-| External security audit | None. Two reviews by separate agent sessions before 3.1.0rc1; their findings are in the changes | |
+| External security audit | None. Two reviews by separate agent sessions before 3.1.0rc1 and one before rc2; their findings are in the changes | |
 
 **Herdr's first run.** The first time you open an agent's terminal, Herdr greets you and then offers to install integrations for every coding agent it finds.
 Leave that screen with Esc. Installing changes the settings of those agents in your home directory, and DTE refuses to start while the Claude one is
