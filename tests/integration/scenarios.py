@@ -15,6 +15,8 @@ ENV = dict(os.environ, PYTHONPATH=str(PKG), DTE_CLAUDE_BIN=str(PKG / "tests/inte
 REPO = HOME / "proj"
 (HOME / "bin").mkdir()                                  # a SIMULATED second CLI, found on PATH like a real one
 (HOME / "bin/codex").symlink_to(PKG / "tests/integration/fake_agent.py")
+(HOME / ".codex").mkdir(exist_ok=True)                  # a made-up sign-in: nothing here has a network to use it on
+(HOME / ".codex/auth.json").write_text('{"auth_mode": "chatgpt", "tokens": {"access_token": "FAKE"}}')
 ENV["PATH"] = f"{HOME / 'bin'}:{ENV['PATH']}"
 
 
@@ -564,6 +566,105 @@ def a_mission_goes_from_cto_to_workers_to_final_gate():
         here("stop")
 
 
+TOKEN = "sk-ant-oat01-" + "FAKE" * 20                       # made up; this container has no network either
+LANGUAGES = {
+    "python": {"first": {"app.py": "def add(a, b):\n    return a + b\n",
+                         "tests/test_app.py": "import sys; sys.path.insert(0, '.')\nimport app\n\ndef test_add():\n    assert app.add(1, 2) == 3\n"},
+               "second": {"more.py": "import app\n\ndef double(a):\n    return app.add(a, a)\n",
+                          "tests/test_more.py": "import sys; sys.path.insert(0, '.')\nimport more\n\ndef test_double():\n    assert more.double(2) == 4\n"},
+               "checks": ["python3 -c 'import app; assert app.add(1, 2) == 3'", "python3 -c 'import more; assert more.double(2) == 4'"]},
+    "node": {"first": {"package.json": '{"name": "app", "version": "0.1.0", "private": true}\n', "app.js": "exports.add = (a, b) => a + b;\n",
+                       "test/app.js": "const test = require('node:test'), assert = require('node:assert');\n"
+                                      "test('add', () => assert.equal(require('../app.js').add(1, 2), 3));\n"},
+             "second": {"more.js": "exports.double = a => require('./app.js').add(a, a);\n",
+                        "test/more.js": "const test = require('node:test'), assert = require('node:assert');\n"
+                                        "test('double', () => assert.equal(require('../more.js').double(2), 4));\n"},
+             "checks": ["node -e 'process.exit(require(\"./app.js\").add(1, 2) === 3 ? 0 : 1)'", "node -e 'process.exit(require(\"./more.js\").double(2) === 4 ? 0 : 1)'"]}}
+
+
+def from_an_empty_folder_to_a_delivery_candidate(language):
+    """Only the screen is used, as a person would: set up, choose the team, paste a long mission, answer the CTO, follow, stop.
+    SIMULATED: every agent and both providers. REAL: git, Herdr, bubblewrap, the gates and the project's own test runner."""
+    dte("stop")
+    repo, token, made = HOME / f"new-{language}", HOME / "token", LANGUAGES[language]
+    repo.mkdir(); token.write_text(TOKEN); token.chmod(0o600)
+    task_ = lambda tid, files, check, deps: {"id": tid, "text": f"build {tid}", "scope": sorted(files), "deps": deps, "contract": {
+        "objective": tid, "tdd": {"required": True, "tests": [f for f in files if "test" in f]}, "criteria": [{"id": "C1", "text": "it answers", "check": {"run": check}}]}}
+    spec = {"objective": "a small library", "requirements": ["add"], "acceptance": ["it adds"], "risks": []}
+    for name, answer in {"spec": [{**spec, "questions": ["Which numbers?"]}, spec],
+                         "plan": {"tasks": [task_("a", made["first"], made["checks"][0], []), task_("b", made["second"], made["checks"][1], ["a"])]},
+                         # every item of the mission needs its evidence: a GO without it is refused
+                         "decision": {"decision": "GO", "note": "simulated", "requirements": [
+                             {"item": n, "met": True, "evidence": "simulated"} for n in range(1, 60)]}}.items():
+        (FAKE / f"mission-{name}.json").write_text(json.dumps(answer))
+    for tid, files in (("M1-a", made["first"]), ("M1-b", made["second"])):
+        (FAKE / f"{tid}.files").write_text(json.dumps(files)); go(tid)
+    tmux = lambda *a: sh("tmux", "-L", "e", *a, check=False)
+    screen = lambda: tmux("capture-pane", "-p", "-t", "e")
+    def press(*keys, then, seconds=30):
+        tmux("send-keys", "-t", "e", *keys)
+        assert until(lambda: then in screen(), seconds), f"{keys}: no {then!r} in\n{screen()}"
+    tmux("new-session", "-d", "-s", "e", "-x", "170", "-y", "45",
+         f"cd {repo} && PATH={ENV['PATH']} PYTHONPATH={PKG} DTE_CLAUDE_BIN={ENV['DTE_CLAUDE_BIN']} DTE_CLAUDE_TOKEN_FILE={token} python3 -m dte tui")
+    try:
+        assert until(lambda: "is not a Git repository" in screen(), 20), screen()
+        press("Enter", then="Trust this repository"); press("Enter", then="are you sure?"); press("y", then="agents may run this repository")
+        # lab only: this container has no systemd, and the fakes live outside the sandbox
+        for rule in (("set", "memory_max_mib", "0"), ("set", "tasks_max", "0"), ("allow-write", str(FAKE)), ("allow-read", str(HOME / "bin")), ("allow-read", str(PKG / "tests"))):
+            dte("policy", *rule, cwd=repo)
+        press("Enter", then="Another command")
+        for _ in range(("python", "node").index(language)):
+            tmux("send-keys", "-t", "e", "Down")
+        press("Enter", then="setup: ready for a mission")
+        # the team: DEVELOPERS becomes codex
+        press("8", then="providers"); tmux("send-keys", "-t", "e", "Down", "Down", "Down"); press("Enter", then="Choose provider and model")
+        press("Enter", then="first choice")
+        for _ in range(12):
+            if any("> codex" in l for l in screen().split("\n")):
+                break
+            tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
+        press("Enter", then="developers           codex")
+        words = "\n".join(f"{n}. the library adds numbers, requirement {n}" for n in range(400))
+        (HOME / "words").write_text(words)
+        press("n", then="new mission"); tmux("load-buffer", str(HOME / "words")); tmux("paste-buffer", "-p", "-t", "e")
+        assert until(lambda: f"{len(words)} of 60000" in screen(), 20), screen()
+        press("C-s", then="needs an answer", seconds=90)
+        project = Project.open(repo)
+        read = lambda: json.loads((project.state / "mission.json").read_text())
+        press("n", then="Which numbers?"); tmux("send-keys", "-t", "e", "-l", "All of them"); press("C-s", then="EXECUTING", seconds=90)
+        seen = set()
+        ended = until(lambda: seen.update(w for w in ("codex/", "claude/") if w in screen()) or read()["phase"] in ("DONE", "BLOCKED"), 200)
+        m, ledger = read(), Store(project.state).load()
+        press("1", then="DONE")
+        built = all((repo / f).exists() for f in (*made["first"], *made["second"]))
+        by = {t["provider"] for t in ledger["tasks"].values()}
+        counted = [t["evidence"]["tests"] for t in ledger["tasks"].values()]
+        press("x", then="Stop the team")
+        for _ in range(12):
+            if any("> Stop the team" in l for l in screen().split("\n")):
+                break
+            tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
+        press("Enter", then="are you sure?"); press("y", then="controller stopped", seconds=90)
+        until(lambda: "working: stop the team" not in screen(), 30)
+        left = [p.pid for p in procs.snapshot().owned(project.id)]
+        leaked = [str(f) for d in (repo, project.state) for f in d.rglob("*") if f.is_file() and not f.is_symlink() and TOKEN.encode() in f.read_bytes()]
+        gates = {k: g["state"] for k, g in m.get("gates", {}).items()}
+        ok = (ended and m["phase"] == "DONE" and m["text"] == words and m["answers"][0]["answer"] == "All of them" and bool(m.get("foundation")) and built
+              and by == {"codex"} and min(counted) >= 1 and gates.get("QA") == "PASS" and not left and not leaked)
+        return ok, (f"phase={m['phase']} why={m['why']!r} foundation={m.get('foundation')!r} whole_paste={m['text'] == words} developers={by} tests={counted} "
+                    f"gates={gates} left={left} token_found_in={leaked}" + ("" if ok else dte("progress", cwd=repo) + screen()))
+    except Exception:
+        print(dte("progress", cwd=repo, check=False)[-3000:])
+        raise
+    finally:
+        tmux("kill-server")
+        dte("stop", cwd=repo, check=False)
+
+
+def python_from_an_empty_folder(): return from_an_empty_folder_to_a_delivery_candidate("python")
+def node_from_an_empty_folder(): return from_an_empty_folder_to_a_delivery_candidate("node")
+
+
 # Each part starts a project of its own in a container of its own, so parts can run at the same time (run.sh does).
 PARTS = {
     "1": (middle_row_appears_without_touching_permanent_processes, reconnect_does_not_duplicate, keyboard_mouse_zoom_copy,
@@ -576,7 +677,8 @@ PARTS = {
     # the first one authorizes the second CLI that the third switches to
     "5": (quota_fails_over_to_another_cli_and_keeps_the_work, interrupt_preserves_work_and_resume_finishes, operator_switches_provider_by_interruption,
           budget_stops_real_processes_and_resume_finishes, contract_gates_refuse_a_wrong_delivery_and_approve_the_correction),
-    "6": (a_mission_goes_from_cto_to_workers_to_final_gate,)}
+    "6": (a_mission_goes_from_cto_to_workers_to_final_gate,),
+    "7": (python_from_an_empty_folder,), "8": (node_from_an_empty_folder,)}
 for case in (start_and_layout, *PARTS[sys.argv[1]]):
     began = time.monotonic()
     try:

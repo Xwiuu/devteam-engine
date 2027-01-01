@@ -139,14 +139,19 @@ def test_collect_never_undoes_what_was_done_to_the_branch_outside(world):
 
 def test_a_credential_reaches_only_the_cli_it_belongs_to(world):
     p, box = world["p"], world["box"]
-    (p.state / "auth/codex").mkdir(parents=True); (p.state / "auth/claude.token").write_text("FAKE")
+    (p.state / "auth").mkdir(parents=True, exist_ok=True); (p.state / "auth/claude.token").write_text("FAKE")
+    (world["home"] / ".codex").mkdir(); (world["home"] / ".codex/auth.json").write_text("FAKE")
     (p.state / "net").mkdir(); (p.state / "net/api.sock").touch()
     seen = lambda b, cli: " ".join(b([cli, "x"], [world["tree"], world["outbox"]]))
     assert "api.sock" in seen(box, "claude") and "claude.token" not in seen(box, "claude")
     assert "api.sock" not in seen(box, "codex") and "api.sock" not in seen(box, "kilo")
-    assert "auth/codex" not in seen(box, "codex")           # no network, so no readable login either
+    assert ".codex/auth.json" not in seen(box, "codex")     # no way out, so no readable login either
     opened = sandbox.Sandbox(p, {**policy.DEFAULTS, "agent_network": True})
-    assert "auth/codex" in seen(opened, "codex") and "auth/codex" not in seen(opened, "claude")
+    assert ".codex/auth.json" in seen(opened, "codex") and ".codex/auth.json" not in seen(opened, "claude")
+    (p.state / "net-codex").mkdir(); (p.state / "net-codex/egress.sock").touch()
+    with_way = seen(box, "codex")
+    assert "--ro-bind " + str(world["home"] / ".codex/auth.json") in with_way and "net-codex/egress.sock" in with_way
+    assert "net-codex" not in seen(box, "claude") and "net-codex" not in seen(box, "kilo")
 
 def test_only_the_package_of_dte_is_visible_not_its_repository(world):
     argv = world["box"](["sh"], [world["outbox"]])

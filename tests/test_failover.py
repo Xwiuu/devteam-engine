@@ -19,7 +19,7 @@ class Fake(Adapter):
             self.capabilities = self.capabilities | {"resume", "review", "usage"}
 
     def discover(self): return "/bin/true"
-    def worker(self, session, prompt, resume, writable=()): return [self.name, "resume" if resume else "new", session, prompt]
+    def worker(self, session, prompt, resume, writable=(), model=None): return [self.name, "resume" if resume else "new", session, prompt]
     def role(self, session, role, resume): return [self.name, "role", session]
     def reviewer(self, session, prompt): return [self.name, "review", session, prompt]
     def has_session(self, session): return self.resumes and session in self.sessions

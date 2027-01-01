@@ -10,12 +10,12 @@ other branches, hooks or config. `collect` brings in only the task's branch, aft
 Not covered (docs/dte-s09): kernel escapes, the network of agents, and what a credential given to an agent can do."""
 import json, os, shutil, subprocess, tempfile
 from pathlib import Path
-from . import prices
+from . import prices, providers
 from .gitio import git, DURABLE, ENV
 from .store import read_regular
 
 PACKAGE = Path(__file__).resolve().parents[1]
-TOOLS = (".local/bin", ".local/lib", ".local/share/claude", ".nvm", ".cargo/bin", ".rustup")
+TOOLS = (".local/bin", ".local/lib", ".local/share/claude", ".nvm", ".cargo/bin", ".rustup", ".kimi-code/bin", ".opencode/bin")
 
 
 AUTONOMY = ("--permission-mode=dontAsk", "--allowedTools=Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,Skill",
@@ -23,6 +23,42 @@ AUTONOMY = ("--permission-mode=dontAsk", "--allowedTools=Bash,Read,Edit,Write,Gl
 
 
 class Rejected(RuntimeError): pass
+
+
+# Codex may run commands, and they must not read the login it uses: its own inner sandbox hides that directory from them
+CODEX_CONFIG = '''# written by DTE before each start
+approval_policy = "never"
+default_permissions = "dte"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[permissions.dte.filesystem]
+":root" = "write"
+{home} = "deny"
+
+[analytics]
+enabled = false
+'''
+
+
+# our sandbox is the boundary, so nothing asks inside it; nothing of the repository may add plugins, and nothing is shared or uploaded
+ALLOWED = json.dumps({"permission": {"*": "allow", "external_directory": "allow", "webfetch": "deny", "websearch": "deny", "question": "deny"},
+                      "share": "disabled", "autoupdate": False})
+OPENCODE = {"OPENCODE_CONFIG_CONTENT": ALLOWED, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_PURE": "1"}
+KILO = {"KILO_CONFIG_CONTENT": ALLOWED, "KILO_DISABLE_PROJECT_CONFIG": "1", "KILO_DISABLE_AUTOUPDATE": "1", "KILO_PURE": "1", "KILO_ACCOUNT_BACKEND": "file",
+        "KILO_SESSION_RETRY_LIMIT": "5", "KILO_DISABLE_SESSION_INGEST": "1", "KILO_DISABLE_SHARE": "1", "KILO_TELEMETRY_LEVEL": "off", "KILO_NO_DAEMON": "1"}
+
+
+def own_home(name, directory, home):
+    """Environment that keeps one provider's CLI inside `directory`, and where its login files are seen: {variable: value}, root."""
+    if name == "codex":
+        return {"CODEX_HOME": directory}, directory.parent          # account is ".codex/auth.json": see _provider
+    if name == "kimi":
+        return {"KIMI_CODE_HOME": directory / ".kimi-code", "KIMI_CODE_TRUST_WORKSPACE": "1", "KIMI_DISABLE_TELEMETRY": "1", "KIMI_CODE_NO_AUTO_UPDATE": "1"}, directory
+    if name in ("opencode", "kilo"):
+        return {"XDG_DATA_HOME": directory / ".local/share", "XDG_CONFIG_HOME": directory / ".config", "XDG_STATE_HOME": directory / ".local/state",
+                "XDG_CACHE_HOME": directory / ".cache", **(OPENCODE if name == "opencode" else KILO)}, directory
+    return {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}, directory       # Antigravity knows only HOME/.gemini
 
 
 # The CLI compacts some 33 000 tokens before the window it is given (seen at 67 000 to 81 000 of 100 000, docs/bench/06). With this
@@ -204,12 +240,13 @@ class Sandbox:
         if agent:
             own = state / "agent-home" / (tid or review or ("missions" if planning else "roles"))
             cli = os.path.basename(str(argv[0]))        # a credential goes only to the CLI it was made for
-            for var, name in (("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex")):
-                directory = own / name
-                if name == "codex" and cli == "codex" and self.policy["agent_network"] and (state / "auth/codex").is_dir():
-                    directory = state / "auth/codex"        # the owner's login made for DTE, shared by its agents
+            provider = providers.provider_of(argv)
+            if provider in ("claude", ""):                  # one provider's home is never there for another to plant something in
+                directory = own / "claude"
                 directory.mkdir(parents=True, exist_ok=True)
-                args += ["--bind", directory, directory, "--setenv", var, directory]
+                args += ["--bind", directory, directory, "--setenv", "CLAUDE_CONFIG_DIR", directory]
+            else:
+                args += self._provider(provider, own / provider, home)
             model = next((b for a, b in zip(argv, argv[1:]) if a == "--model"), "")
             if cli == claude and (limit := prices.long_prompt(model)):          # compact before the dearer range
                 args += ["--setenv", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", limit + COMPACT_SLACK, "--setenv", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", 90]
@@ -222,6 +259,8 @@ class Sandbox:
         if agent and cli == claude and self.autonomous:
             argv = [argv[0], *AUTONOMY, *argv[1:]]
         args += ["--", "/usr/bin/python3", "-I", PACKAGE / "dte/scrub.py", *argv]
+        # before the sandbox too: whoever is inside can read the environment bubblewrap itself was started with
+        args = ["/usr/bin/python3", "-I", PACKAGE / "dte/scrub.py", "--outside", *args]
         limits = [f"{key}={value}" for key, value in (("MemoryMax", self._mib("memory_max_mib")),
                                                        ("TasksMax", self.policy["tasks_max"])) if value]
         if limits:
@@ -229,6 +268,44 @@ class Sandbox:
             args = ["systemd-run", "--user", "--scope", "-q", "--collect", *[x for l in limits for x in ("-p", l)],
                     *swap, "--", *args]
         return [str(a) for a in args]
+
+    def _provider(self, name, directory, home):
+        """What one provider's CLI gets: a home of this unit, its login read-only, and the way out to its own addresses."""
+        records = directory / providers.RECORDS
+        records.mkdir(parents=True, exist_ok=True)
+        given, root = own_home(name, directory, home)
+        given["DTE_SESSION_DIR"] = records
+        args = ["--bind", directory, directory]
+        if name == "codex":
+            self._write(directory / "config.toml", CODEX_CONFIG.format(home=json.dumps(str(directory))))
+        if name == "agy":
+            # beside the agent's directory, never in it: a link left there would be followed out here, to anywhere
+            kept = directory.with_name("agy-gemini")
+            kept.mkdir(exist_ok=True)
+            args += ["--bind", kept, home / ".gemini"]
+            root = home
+        way = self.p.state / f"net-{name}/egress.sock"
+        if way.exists():
+            args += ["--ro-bind", way.parent, way.parent, "--setenv", "DTE_EGRESS_SOCKET", way]
+        if way.exists() or self.policy["agent_network"]:        # a login is shown only where it can be of use
+            for inside, file in providers.login(self.p.state, name).items():
+                args += ["--ro-bind", file, directory / "auth.json" if name == "codex" else root / inside]
+        for var, value in given.items():
+            args += ["--setenv", var, value]
+        return [*args, "--setenv", "DTE_GIVEN", ",".join(given)]
+
+    @staticmethod
+    def _write(path, text):
+        """In a directory the agent can write: replaced, never written through a link it left there."""
+        fresh = path.with_name(path.name + ".dte")
+        for old in (fresh, path):
+            if old.is_dir() and not old.is_symlink():
+                raise Rejected(f"{path.name} became a directory")
+            old.unlink(missing_ok=True)
+        fd = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(fresh, path)
 
     def _mib(self, key):
         return f"{self.policy[key]}M" if self.policy[key] else 0

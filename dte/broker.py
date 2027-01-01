@@ -146,8 +146,31 @@ def address(path, directory):
     return f"/proc/self/fd/{directory}/{Path(path).name}"
 
 
-class Broker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
+class Bounded(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """A thread per connection, up to a number: an agent must not use up the threads and descriptors of the controller."""
+    daemon_threads, most = True, 64
+
+    def __init__(self, *args):
+        self.slots = threading.BoundedSemaphore(self.most)
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+class Broker(Bounded):
 
     def __init__(self, path, token, connect=lambda: http.client.HTTPSConnection(HOST, timeout=600), limits=None,
                  ledger=None):

@@ -52,7 +52,7 @@ def ask(path, method="POST", url="/v1/messages?beta=true", body=None, headers=()
 def test_the_broker_puts_its_own_credential_and_drops_the_callers(api):
     status, body = ask(api, headers={"Authorization": "Bearer attackers-own", "x-api-key": "attackers-own",
                                      "Cookie": "a=b", "anthropic-beta": "oauth-x", "Host": "evil.example"})
-    assert status == 200 and body == b'{"ok":true}'
+    assert (status, body) == (200, b'{"ok":true}')
     _, headers, _ = Upstream.seen[0]
     sent = {k.lower(): v for k, v in headers.items()}
     assert sent["authorization"] == f"Bearer {TOKEN}" and "x-api-key" not in sent and "cookie" not in sent
@@ -166,7 +166,7 @@ def test_calls_tokens_and_model_are_capped_and_the_count_survives_a_restart(tmp_
     path, proxy, server, token = brokered(tmp_path, stream, requests=10, tokens=200, model="haiku")
     assert ask(path, body={"model": "claude-opus-x", "messages": []})[0] == 403 and Upstream.seen == []
     body = {"model": "claude-haiku-x", "messages": []}
-    assert ask(path, body=body)[0] == 200 and ask(path, body=body)[0] == 200       # 2 x (10 + 80 + 30)
+    assert [ask(path, body=body) for _ in range(2)] == [(200, stream)] * 2       # 2 x (10 + 80 + 30)
     status, why = ask(path, body=body)
     assert status == 403 and b"limit" in why and len(Upstream.seen) == 2
     proxy.close()

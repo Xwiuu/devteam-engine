@@ -1,8 +1,8 @@
 """dte init | plan | task add/show/replace | start | attach | status | review | gate | sprint | stop | doctor ...
 (`handoff`, `blocked`, `note` and `verdict` are what agents run inside their panes)."""
-import argparse, json, os, re, shutil, signal, subprocess, sys, time, traceback
+import argparse, contextlib, json, os, re, shutil, signal, subprocess, sys, time, traceback
 from pathlib import Path
-from . import __version__, adaptive, assurance, broker, budget, context, mission, github, login, release, delivery, diagnose, guard, herdr, identity, insights, memory, modes, policy, procs, profiles, providers, quality, \
+from . import __version__, adaptive, assurance, bootstrap, broker, egress, setup, team, budget, context, mission, github, login, release, delivery, diagnose, guard, herdr, identity, insights, memory, modes, policy, procs, profiles, providers, quality, \
     remote, resources, review, sandbox, scheduler, skills, sprint, twin
 from .checkpoint import Checkpoints, reconcile
 from .claude import Claude
@@ -36,7 +36,7 @@ def build(p, cfg):
     runtime = herdr.Herdr(p.session, p.state)
     wrap = confinement(p, cfg) or (lambda argv, rw: argv)
     claude = Claude(providers.load(p.state)["claude"].get("model") or cfg["model"], p.state)
-    adapters = {n: claude if n == "claude" else providers.adapter(n, c.get("model"))
+    adapters = {n: claude if n == "claude" else providers.adapter(n, c.get("model"), p.state)
                 for n, c in providers.load(p.state).items()}
 
     def registry():                              # read on every routing: `dte provider` takes effect at once
@@ -54,7 +54,7 @@ def build(p, cfg):
                       registry=registry, cpu=resources.load_per_cpu,
                       budgets=lambda: budget.load(p.state),
                       trusted=lambda: bool(policy.load(p.state)["trusted"]),
-                      adapts=ladder,
+                      adapts=ladder, team=lambda role: team.seats(p.state, role),
                       # missions run model-written checks: only where the strict sandbox confines them
                       planner=(lambda items: register(p, items)) if isinstance(wrap, sandbox.Sandbox) else None)
 
@@ -74,22 +74,27 @@ def serve(p):
     store = Store(p.state)
     with store.controller_lock():
         (p.state / "controller.json").write_text(json.dumps({"pid": os.getpid(), "start": procs.born(os.getpid())}))
-        ctl, last = build(p, settings(p)), ""
+        ctl, last, ways = build(p, settings(p)), "", None
         if ctl.wrap.__class__ is sandbox.Sandbox:          # the agents' only way to the model API
             (p.state / "net").mkdir(exist_ok=True)
             allowed = ctl.wrap.policy
             api = broker.Broker(p.state / "net/api.sock", broker.credential(), ledger=p.state / "api-usage.json",
                                 limits={"model": allowed["api_model"], "requests": allowed["api_max_requests"],
                                         "tokens": allowed["api_max_tokens"], "usd": allowed["api_max_usd"]})
+            ways = egress.Ways(p.state, lambda: providers.load(p.state), providers.SPECS,
+                               lambda name, host: store.event("project", "egress-refused", f"{name}: {host}"))
         while True:
             try:
+                if ways:
+                    ways.sync()
                 ctl.tick()
                 last = ""
             except Exception as e:                      # a failed pass must not end supervision
                 if str(e) != last:
                     last = str(e)
                     traceback.print_exc()
-                    store.event("project", "tick-error", last[:300])
+                    with contextlib.suppress(OSError):          # a log that cannot be written must not end it either
+                        store.event("project", "tick-error", last[:300])
             time.sleep(1)
 
 
@@ -222,7 +227,7 @@ def cmd_provider(p, args):
         down = Store(p.state).load().get("down", {})
         print(f"{'PROVIDER':10} {'PRIORITY':8} {'STATE':28} {'VERSION':28} CAPABILITIES")
         for name, cfg in providers.load(p.state).items():
-            adapter = providers.adapter(name, cfg.get("model"))
+            adapter = providers.adapter(name, cfg.get("model"), p.state)
             installed, why = adapter.availability()
             entry = down.get(name)
             current = entry and (entry["until"] is None or entry["until"] > time.time())
@@ -231,6 +236,8 @@ def cmd_provider(p, args):
             version = (adapter.version() or "?") if cfg["authorized"] else "-"      # unauthorized CLIs are not run
             print(f"{name:10} {cfg['priority']:<8} {state:28} {version:28} {' '.join(sorted(adapter.capabilities)) or '-'}")
         return 0
+    if args.action == "login":
+        return setup.sign_in(p.state, args.name)
     if args.action == "reset":
         if args.name not in providers.DEFAULTS:
             raise Stop(f"unknown provider: {args.name}")
@@ -241,6 +248,7 @@ def cmd_provider(p, args):
     if args.action == "enable":
         changes.update({k: v for k in providers.SETTINGS if k != "authorized" and (v := getattr(args, k)) is not None})
     providers.save(p.state, args.name, **changes)
+    team.directly(p.state, args.name)
     Store(p.state).event("project", f"provider-{args.action}", args.name)
     print(f"{args.name}: {args.action}d")
     return 0
@@ -291,12 +299,64 @@ def cmd_approve(p, args):
 
 
 def _profile_for(p):
-    files = git(p.repo, "ls-files").split("\n")
-    if "Cargo.toml" in files:
-        return "rust"
-    if {"pyproject.toml", "setup.py"} & set(files) or any(f.endswith(".py") for f in files):
-        return "python"
-    raise Stop("no quality profile fits this repository: `dte profile set <file.json>` first")
+    if found := bootstrap.language(p.repo):
+        return found
+    raise Stop("nothing here says how this project is tested: choose with `dte profile set python|node|go|rust`, or give your own command with "
+               "`dte setup tests --command '... \"$DTE_REPORT\"' --tests 'glob'`")
+
+
+def cmd_team(p, args):
+    """Who does what. Only the owner changes it, and a running controller follows from the next session it starts."""
+    a = args.action
+    if a == "set":
+        team.save(p.state, {args.role: {**team.parse(args.seat), "fallback": [{**team.parse(f), "accepted": args.accept_exposed_login} for f in args.fallback]}})
+    elif a == "preset":
+        team.apply(p.state, args.name)
+    elif a == "keep":
+        team.keep(p.state, args.name)
+    elif a == "clear":
+        team.clear(p.state)
+    if a:
+        Store(p.state).event("project", f"team-{a}", getattr(args, "role", getattr(args, "name", "")))
+    now = team.load(p.state)
+    if not now:
+        print("no team set: Claude in every role\npresets: " + ", ".join(team.presets(p.state)))
+        return 0
+    label = lambda s: s["provider"] + (f":{s['model']}" if s["model"] else "")
+    for role in team.ROLES:
+        first, *rest = team.seats(p.state, role)
+        ready, why = providers.adapter(first["provider"], None, p.state).availability()
+        print(f"{role:19} {label(first):32} " + (" then " + ", ".join(label(s) + (f" (not by itself: {s['refused']})" if s["refused"] else "") for s in rest) if rest else "")
+              + ("" if ready else f"  [{why}]"))
+    return 0
+
+
+def cmd_setup(args):
+    """What is missing here, or one step of it. Works before there is a project."""
+    here = os.getcwd()
+    if args.action == "commit":
+        made = bootstrap.first_commit(here, include=args.include_files)
+        Project.init(here)
+        print("first commit made" if made else "there was already a commit")
+    elif args.action == "trust":
+        p = Project.init(here)
+        policy.trust(p.state, p.repo, False)
+        Store(p.state).event("project", "trusted", str(p.repo))
+        print(f"trusted: {p.repo}")
+    elif args.action == "tests":
+        p, (command, _, globs) = Project.open(here), args.command.partition(";;")
+        profile = bootstrap.custom("custom", command.strip(), [*args.tests, *globs.split()])
+        profiles.save(p.state, profile)
+        Store(p.state).event("project", "profile-set", "custom")
+        print(bootstrap.describe(profile))
+    elif args.json:
+        print(json.dumps(setup.state(here), ensure_ascii=False))
+    else:
+        for s in setup.steps(here)[1]:
+            print(f"{'ok  ' if s['state'] == setup.DONE else '-> ' if s['state'] == setup.TODO else '   '} {s['title']}: {s['detail']}")
+            for one in s["actions"]:
+                print(f"       dte {' '.join(one['args'])}" + (f" <{one['ask']}>" if one["ask"] else ""))
+    return 0
 
 
 def cmd_run(p, args):
@@ -309,6 +369,10 @@ def cmd_run(p, args):
         raise Stop("a mission needs the strict sandbox: `dte stop`, then run it again")
     if (current := mission.load(p.state)) and current["phase"] not in mission.ENDED:
         raise Stop(f"mission {current['id']} is already in progress (`dte progress`)")
+    if args.text == "-":
+        args.text = sys.stdin.read()
+    if not args.text.strip():
+        raise Stop("the mission is empty")
     if len(args.text) > mission.MAX_TEXT:                       # before a branch is made for it
         raise Stop(f"a mission has at most {mission.MAX_TEXT} characters, this one has {len(args.text)}: put the rest in a file of the repository and name it")
     if not profiles.load(p.state):
@@ -452,14 +516,16 @@ def cmd_budget(p, args):
 
 
 def cmd_tui(p, args):
-    """Replaces this process with the native screen. A demo needs no project."""
+    """Works in any folder: what is missing to begin is shown there. Replaces this process with the native screen. A demo needs no project."""
     here = PACKAGE / "bin/dte-tui"                  # installed; or built in a checkout; or on PATH
     built = PACKAGE / "rust/target/release/dte-tui"
     binary = os.environ.get("DTE_TUI_BIN") or next((str(b) for b in (here, built) if b.is_file()), None) or shutil.which("dte-tui")
     if not binary:
         raise Stop("the Command Center is not installed: build it with `cargo build --release` in rust/, then ./install.sh")
     flags = [f"--{name.replace('_', '-')}" for name in ("ascii", "no_motion", "no_mouse") if getattr(args, name)]
-    os.execv(binary, [binary, *(["--demo"] if args.demo else ["--state", str(p.state)]), *flags])
+    os.environ["DTE_COMMAND"] = json.dumps([sys.executable, "-P", "-m", "dte"])           # what the screen asks things of: this very version
+    os.environ["PYTHONPATH"] = str(PACKAGE)
+    os.execv(binary, [binary, *(["--demo"] if args.demo else ["--repo", str(p.repo if p else os.getcwd()), *(["--state", str(p.state)] if p else [])]), *flags])
 
 
 def cmd_adaptive(p, args):
@@ -532,7 +598,7 @@ def parser():
     sub = top.add_subparsers(dest="cmd", required=True)
     for name in ("init", "attach", "status", "sync", "stop", "doctor", "diagnose", "_serve"):
         sub.add_parser(name)
-    screen = sub.add_parser("tui", help="the Command Center: the team, live, in this terminal (it only reads)")
+    screen = sub.add_parser("tui", help="the Command Center: set up, send missions, answer, and follow the team, in this terminal")
     screen.add_argument("--demo", action="store_true", help="a simulated mission; needs no project")
     for name in ("ascii", "no-motion", "no-mouse"):
         screen.add_argument(f"--{name}", action="store_true")
@@ -581,14 +647,32 @@ def parser():
     for name, what in (("run", "give the CTO a mission, in your own words"),
                        ("research", "a technical question: checked evidence and a recommendation, no product code")):
         go = sub.add_parser(name, help=what)
-        go.add_argument("text")
+        go.add_argument("text", help="the mission, or - to read it from standard input")
         go.add_argument("--model")
         go.add_argument("--max-workers", type=int)
         go.add_argument("--mode", default="auto", choices=("auto", *(x.lower() for x in modes.MODES)) if name == "run" else ("auto",),
                         help="size of the team; auto: the smallest that fits complexity, risk and dependencies")
         go.add_argument("--no-start", action="store_true", help="record it; `dte start` later")
+    crew = sub.add_parser("team", help="who does what: provider, model and substitutes of each role").add_subparsers(dest="action")
+    seat = crew.add_parser("set")
+    seat.add_argument("role", choices=team.ROLES)
+    seat.add_argument("seat", metavar="PROVIDER[:MODEL]")
+    seat.add_argument("--fallback", action="append", default=[], metavar="PROVIDER[:MODEL]", help="in this order; may be repeated")
+    seat.add_argument("--accept-exposed-login", action="store_true", help="let a substitute whose login the agent can see take over from one whose login is hidden")
+    crew.add_parser("preset", help="use a saved team").add_argument("name")
+    crew.add_parser("keep", help="save this team as a preset for other projects").add_argument("name")
+    crew.add_parser("clear", help="back to Claude in every role")
+    sub.add_parser("new", help="create a folder with a repository and its first commit").add_argument("path")
+    ready = sub.add_parser("setup", help="what is missing here before a first mission")
+    ready.add_argument("--json", action="store_true")
+    ready = ready.add_subparsers(dest="action")
+    ready.add_parser("commit").add_argument("--include-files", action="store_true", help="commit the files that are already here, in your name")
+    ready.add_parser("trust")
+    own = ready.add_parser("tests")
+    own.add_argument("command", help="must write a JUnit XML report to \"$DTE_REPORT\"")
+    own.add_argument("--tests", action="append", default=[], help="glob of test files")
     sub.add_parser("progress", help="where the mission and its tasks stand")
-    sub.add_parser("answer", help="answer the CTO's question").add_argument("text")
+    sub.add_parser("answer", help="answer the CTO's question").add_argument("text", help="the answer, or - to read it from standard input")
     sub.add_parser("retry", help="continue a blocked mission after fixing the cause")
     sub.add_parser("branch", help="switch to the feature branch tasks integrate into").add_argument("name")
     iss = sub.add_parser("issue").add_subparsers(dest="action", required=True)
@@ -677,11 +761,12 @@ def parser():
     add.add_argument("--dep", action="append", default=[])
     prov = sub.add_parser("provider").add_subparsers(dest="action", required=True)
     prov.add_parser("list")
-    for name in ("disable", "reset"):
+    for name in ("disable", "reset", "login"):
         prov.add_parser(name).add_argument("name")
     enable = prov.add_parser("enable", help="the owner's authorization to use this CLI")
     enable.add_argument("name")
     enable.add_argument("--model")
+    enable.add_argument("--hosts", nargs="*", help="other addresses its CLI needs, such as api.groq.com for OpenCode with Groq")
     for flag in ("priority", "max-workers", "memory-mib", "budget-output-tokens", "fallback-rank"):
         enable.add_argument(f"--{flag}", type=int)
     stuck = sub.add_parser("blocked", help="a worker's statement that its task cannot be done as written")
@@ -865,7 +950,7 @@ def run(args):
         return 0
     if args.cmd in ("branch", "issue", "release", "remote", "run", "research", "answer", "retry", "login") and os.environ.get("DTE_UNIT"):
         raise Stop("missions, issues, branches and publication belong to the operator, outside every agent pane")
-    operator_only = args.cmd in ("review", "gate", "provider", "trust", "approve") or (args.cmd in ("budget", "profile", "policy", "adaptive") and args.action) or \
+    operator_only = args.cmd in ("review", "gate", "provider", "trust", "approve", "new", "setup", "tui") or (args.cmd in ("budget", "profile", "policy", "adaptive", "team") and args.action) or \
         (args.cmd == "memory" and args.action == "forget") or \
         (args.cmd == "task" and args.action in ("replace", "interrupt", "resume", "cancel"))
     if operator_only and os.environ.get("DTE_UNIT", "").startswith("w-"):
@@ -890,11 +975,22 @@ def run(args):
         return 0
     if args.cmd == "tui" and args.demo:
         return cmd_tui(None, args)
+    if args.cmd == "setup":
+        return cmd_setup(args)
+    if args.cmd == "new":
+        path = bootstrap.create(args.path)
+        if not bootstrap.look(path)["loose"]:               # files that are there wait for the owner's word
+            bootstrap.first_commit(path)
+            Project.init(path)
+        print(path)
+        return 0
     try:
         p = Project.open(os.getcwd())
     except ProjectError:
         if args.cmd == "doctor":
             return cmd_doctor(None, args)
+        if args.cmd == "tui":
+            return cmd_tui(None, args)
         if args.cmd not in ("run", "research") or os.environ.get("DTE_UNIT"):
             raise
         p = Project.init(os.getcwd())                   # one command to begin; trusting it stays the owner's act
@@ -915,6 +1011,8 @@ def run(args):
         return 0
     if args.cmd == "provider":
         return cmd_provider(p, args)
+    if args.cmd == "team":
+        return cmd_team(p, args)
     if args.cmd == "budget":
         return cmd_budget(p, args)
     if args.cmd == "profile":
@@ -933,6 +1031,8 @@ def run(args):
         print(mission.report(p, Store(p.state).load()["tasks"]))
         return 0
     if args.cmd in ("answer", "retry"):
+        if args.cmd == "answer" and args.text == "-":
+            args.text = sys.stdin.read()
         mission.answer(p, args.text) if args.cmd == "answer" else mission.retry(p)
         print("recorded; the controller continues" + ("" if controller_process(p) else " after `dte start`"))
         return 0

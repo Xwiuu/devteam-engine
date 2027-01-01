@@ -10,8 +10,9 @@ Only the latest release candidate is supported. **Do not use 1.0.0rc1**: it has 
 | Asset | How |
 |---|---|
 | Your files | an agent sees the system, the tools and its own worktree, not the rest of your home |
-| Your credential | never enters the sandbox; a local broker adds it, for model inference only, to one host only |
-| Network | agents and checks have none; the broker is the only way out |
+| Your Claude credential | never enters the sandbox; a local broker adds it, for model inference only, to one host only |
+| Logins of other providers | only the one of the provider at work is mounted, read-only, and only for its own agent, which **can read it** |
+| Network | checks have none; agents reach the model provider only: Claude through the broker, others through a proxy with a list of addresses |
 | Your repository | each worker has a private copy of `.git`; only its task branch is brought in, after checks |
 | Acceptance criteria | frozen out of the agents' reach |
 | Publication | push, pull request, merge and release are your commands, refused inside agent panes |
@@ -19,17 +20,20 @@ Only the latest release candidate is supported. **Do not use 1.0.0rc1**: it has 
 | Consumption | caps on calls, tokens, dollars and model; memory and process limits per agent |
 
 The Command Center opens the project's files without following links inside agents' folders or blocking on pipes, limits what
-it reads from them, writes nothing, and starts only Herdr.
+it reads from them, and acts only by running `dte`, with the commands you could type. It also starts Herdr.
 
 ## What is not
 - Your repository is sent to the model provider, on your account.
 - Agents share a terminal with their pane. Keep `sysctl dev.tty.legacy_tiocsti` at 0, the default of most distributions; at 1 a program could type into it.
+- An agent of a provider other than Claude can read the login it works with, and could send it to an address on that provider's list. These providers are off until you choose them.
+- What an agent writes in its terminal reaches the Herdr pane as it is, escape sequences included.
 - A kernel or bubblewrap flaw voids the isolation. CPU and disk are not limited.
 - `~/.local/bin`, `~/.local/lib`, `~/.nvm`, `~/.cargo/bin` and `/etc` are readable by agents: keep no secret there.
-- CTO, engineer, developers and reviewer are models of one family: their review is not an independent audit.
+- CTO, engineer, developers and reviewer are models of one family, unless you choose otherwise: their review is not an independent audit.
 - The default SECURITY gate only looks for known credential formats in added lines. Add your own: `dte release check SECURITY "<command>"`.
 - A test report is written next to the code under test and could be forged by it; `check` criteria are not affected.
-- Context percentages and session figures come from files the agent can write. They are for display; no decision uses them.
-- `--unguarded`, `--isolation write` and `agent_network on` remove protections.
+- Context percentages and session figures come from files the agent can write. For Claude they are for display. For the other providers they also say why a session failed, so an agent can cause a pause or a substitution, but not an approval.
+- The dollar cap covers Claude only. Other providers have a cap on output tokens, counted from what the agent's session reports.
+- `--unguarded`, `--accept-exposed-login`, `--hosts`, `--isolation write` and `agent_network on` remove protections.
 
 **If you suspect a leak:** `rm "$XDG_RUNTIME_DIR/dte/claude.token"` cuts access at once; then revoke the token in your account.

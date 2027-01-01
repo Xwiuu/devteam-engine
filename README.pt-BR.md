@@ -18,7 +18,8 @@ frase. A equipe especifica, planeja, programa e revisa. Depois o controlador, qu
 exato antes que qualquer coisa conte. Quem decide o merge é você.
 
 > [!WARNING]
-> **A 3.0.0rc10 é experimental.** Nenhuma missão real terminou com esta versão ainda, então a entrega autônoma não está qualificada.
+> **A 3.1.0rc1 é experimental.** Foi testada só com agentes simulados: nenhuma missão real rodou com esta versão, e nenhum provedor além do
+> Claude jamais trabalhou nela com um modelo real. A entrega autônoma não está qualificada.
 > Veja [o que está provado, simulado e pendente](docs/guide/limitations.md) (em inglês).
 
 ![O Command Center: CTO, Principal Engineer, quatro desenvolvedores e os portões, com estado, modelo, contexto e custo](docs/assets/demo.gif)
@@ -30,16 +31,16 @@ exato antes que qualquer coisa conte. Quem decide o merge é você.
 **Só para ver.** No Linux x86-64, a demonstração não pede instalação, conta nem modelo:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.0.0rc10/dte-3.0.0rc10.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.0.0rc10/dte-3.0.0rc10.tar.gz.sha256
-sha256sum -c dte-3.0.0rc10.tar.gz.sha256 && tar xzf dte-3.0.0rc10.tar.gz
-./dte-3.0.0rc10/bin/dte-tui --demo        # q sai
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz.sha256
+sha256sum -c dte-3.1.0rc1.tar.gz.sha256 && tar xzf dte-3.1.0rc1.tar.gz
+./dte-3.1.0rc1/bin/dte-tui --demo        # q sai
 ```
 
 **Para instalar.** Sem root e sem pacotes Python:
 
 ```sh
-./dte-3.0.0rc10/install.sh                # copia para ~/.local
+./dte-3.1.0rc1/install.sh                # copia para ~/.local
 dte login                                 # abre o navegador; o token fica na memória
 dte doctor                                # diz o que falta
 ```
@@ -50,8 +51,18 @@ O [guia de instalação](docs/guide/installation.md) (em inglês) explica cada u
 
 ## A primeira missão
 
-Comece num repositório que você possa arriscar, com tudo commitado e os testes passando. Python (`pytest`) e Rust (`cargo test`)
-são reconhecidos; para qualquer outro, [diga como testar](docs/guide/installation.md#your-repository) (em inglês).
+Comece com um projeto novo, ou com um repositório que você possa arriscar, com tudo commitado. Python, Node, Go e Rust são reconhecidos;
+para qualquer outro, [diga como testar](docs/guide/installation.md#your-repository) (em inglês). Um projeto sem testes serve: a primeira tarefa tem de trazê-los.
+
+```sh
+mkdir meu-app && cd meu-app               # ou entre num repositório que você já tem
+dte tui
+```
+
+O Command Center leva você passo a passo: criar ou escolher o projeto, os testes, a confiança, o login e a equipe.
+Depois aperte `n`, escreva ou cole o que você quer, e `Ctrl+S` envia. Se o CTO tiver uma pergunta, ela aparece ali e você responde ali.
+
+<details><summary>O mesmo com comandos</summary>
 
 ```sh
 cd meu-repositorio
@@ -66,6 +77,7 @@ dte tui                                   # acompanhe a equipe
 dte progress                              # só faça o merge depois de `[DONE]` e `CTO: GO`
 git diff main...mission/M1                # leia e faça o merge você mesmo
 ```
+</details>
 
 ## Como funciona
 
@@ -135,11 +147,19 @@ dte policy set memory_max_mib 4096        # por agente; também há limite de pr
 
 As políticas valem a partir do próximo `dte start`: se o controlador estiver rodando, use `dte stop` antes. O mesmo vale para `--model`.
 
-| Provedor | Estado | Limites |
+## Sua equipe, seus provedores
+
+Cada papel pode ter provedor, modelo e substitutos próprios: tela 8 do Command Center, ou `dte team`. Quando um provedor fica sem cota, falha ou
+perde o login, o próximo da sua lista continua no mesmo branch e com o mesmo trabalho. Sem equipe definida, o Claude ocupa todos os papéis.
+
+| Provedor | Testado | Limites |
 |---|---|---|
-| **Claude Code** | o único usado em missões reais | os tetos acima; os limites do seu plano aparecem quando ele os informa |
-| Codex, Kilo, OpenCode, Kimi, Antigravity (`agy`) | adaptadores testados só com substitutos; desligados por padrão; ficam sem rede no sandbox padrão | desenvolvedores e memória, com `dte provider enable`; o consumo deles não é lido |
-| Ollama | detectado, mas não executa tarefas | nenhum |
+| **Claude Code** | missões reais com versões anteriores; simulado com esta | os tetos acima; os limites do seu plano aparecem quando ele os informa |
+| Codex, Antigravity (`agy`), OpenCode, Kilo | **só simulados**; desligados até você escolher; o agente consegue ler o login que usa | agentes, memória e tokens de saída; o teto em dólar vale só para o Claude |
+| Kimi | **só simulado**; papéis de conselho, com você presente, porque os termos só permitem uso interativo | os mesmos |
+| Ollama | indisponível: serve modelos e não trabalha sozinho | nenhum |
+
+[Provedores e equipe](docs/guide/providers.md) (em inglês) explica logins, substituição e o que não está protegido.
 
 ## O histórico até aqui
 
@@ -150,7 +170,8 @@ Uma execução por versão, na mesma tarefa em Rust, com um modelo pequeno (Haik
 | 3.0.0rc6 | sim, 25 min | 113/113 | o portão final aprovou um pequeno defeito que ele mesmo tinha notado |
 | 3.0.0rc8 | não | não rodaram | o plano veio no formato errado duas vezes; parou antes de qualquer código |
 | 3.0.0rc9 | não | 113/113 | o código estava pronto; a decisão final ficou esperando para sempre numa pergunta de permissão |
-| **3.0.0rc10** | **não rodou** | não rodaram | essa pergunta agora é recusada, como mostrado com o Claude Code real e um modelo falso |
+| 3.0.0rc10 | não rodou | não rodaram | essa pergunta agora é recusada, como mostrado com o Claude Code real e um modelo falso |
+| **3.1.0rc1** | **não rodou** | não rodaram | uso guiado, vários provedores, substituição: só com agentes simulados |
 
 Contra o Claude Code sozinho, numa única tarefa, a rc6 custou 15% menos a preço de tabela, levou 2,7 vezes mais tempo e não mostrou qualidade melhor.
 
@@ -158,7 +179,7 @@ Contra o Claude Code sozinho, numa única tarefa, a rc6 custou 15% menos a preç
 
 As funcionalidades estão congeladas. O que vem agora é prova, nesta ordem e sem datas:
 
-1. Uma missão real que termine sozinha com a versão atual.
+1. Uma missão real que termine sozinha com a versão atual, primeiro com o Claude e depois com cada um dos outros provedores.
 2. O mesmo em outras distribuições Linux. [Relatos são bem-vindos](https://github.com/Xwiuu/devteam-engine/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 3. Uma suíte de integração que quem contribui consiga rodar.
 

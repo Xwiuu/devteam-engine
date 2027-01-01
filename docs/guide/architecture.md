@@ -8,14 +8,14 @@ you ── dte run | tui | status | ...                                   Python
         │              └── Herdr panes ── bubblewrap ── Claude Code ── worktree
         └── broker (Unix socket) ── model API                              the only way out
 
-   dte-tui (Rust) ── reads ledger, events, transcripts, /proc              never writes
+   dte-tui (Rust) ── reads ledger, events, transcripts, /proc              acts through `dte`
 ```
 
 One Python process per project, standard library only. Each tick compares the ledger with Git, processes and panes, so restarting is
 the same as continuing. Agents write only to their worktree and outbox; all of it is untrusted and checked.
 
 ## Two languages, one authority
-The Rust side (`rust/core`, `rust/tui`) reads. It takes no lock, signals no process and writes nothing to the project. A rule is ported only when
+The Rust side (`rust/core`, `rust/tui`) reads, and asks `dte` to act. It takes no lock, signals no process and writes nothing to the project itself. A rule is ported only when
 something native needs it, and a differential test runs both versions on the same generated cases
 (`tests/test_s22_native.py`: scheduler, glob overlap, admission, prices, token accounting). The controller, sandbox, broker, delivery
 and missions stay in Python: they spend their time waiting for agents and Git, and rewriting the security boundary has no measured benefit.

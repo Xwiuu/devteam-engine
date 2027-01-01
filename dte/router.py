@@ -12,7 +12,7 @@ class Candidate:
     why_unavailable: str = ""
 
 
-def _refusal(c, needs, down, running, used, available_mib):
+def refusal(c, needs, down={}, running={}, used={}, available_mib=None):
     cfg = c.config
     if not cfg.get("authorized"):
         return "not authorized"
@@ -43,8 +43,8 @@ def route(candidates, needs=frozenset({"worker"}), down={}, running={}, used={},
     for c in candidates:
         if c.name in exclude:
             continue
-        if refusal := _refusal(c, set(needs), down, running, used, available_mib):
-            why[c.name] = refusal
+        if no := refusal(c, set(needs), down, running, used, available_mib):
+            why[c.name] = no
         else:
             eligible.append(c)
     if not eligible:

@@ -12,7 +12,9 @@ other = Path(sys.argv[0]).name != "fake_agent.py"        # invoked as another CL
 AUTONOMY = ("--permission-mode=", "--allowedTools=", "--disallowedTools=")        # accepted anywhere by the real CLI
 args = [a for a in sys.argv[1:] if not a.startswith(AUTONOMY)]
 flag, session = ("--other", os.environ["DTE_SESSION"]) if other else (args[0], args[1])
-prompt = sys.argv[-1]
+prompt = sys.stdin.read() if sys.argv[-1] == "-" else sys.argv[-1]          # headless CLIs get it on standard input
+if other and "exec" in sys.argv:                          # the first line `codex exec --json` prints
+    print(json.dumps({"type": "thread.started", "thread_id": "fake-thread"}), flush=True)
 PACKAGE = str(Path(__file__).resolve().parents[2])
 record = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects/fake" / f"{session}.jsonl"
 record.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +81,12 @@ def step(*argv, **kw):
 
 
 def deliver():
+    if (given := fake / f"{tid}.files").exists():            # exactly these files, as a developer would have written them
+        for name, text in json.loads(given.read_text()).items():
+            Path(name).parent.mkdir(parents=True, exist_ok=True)
+            Path(name).write_text(text)
+        step("git", "add", "-A"); step("git", "commit", "-qm", tid)
+        return step(sys.executable, "-m", "dte", "handoff", str(outbox), f"fake {tid}", env=dict(os.environ, PYTHONPATH=PACKAGE))
     if line := re.search(r"Deliver `(research/\S+)/findings.json`", prompt):
         Path(line[1]).mkdir(parents=True, exist_ok=True)
         Path(line[1], "findings.json").write_text(json.dumps({"claims": [

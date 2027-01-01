@@ -18,7 +18,8 @@ specifies, plans, builds and reviews it. Then the controller, which is a program
 before any of it counts. You decide what gets merged.
 
 > [!WARNING]
-> **3.0.0rc10 is experimental.** No real mission has finished with this version yet, so autonomous delivery is not qualified.
+> **3.1.0rc1 is experimental.** It was tested with simulated agents only: no real mission has run with this version, and no provider other than
+> Claude has ever worked for it with a real model. Autonomous delivery is not qualified.
 > See [what is proven, simulated and pending](docs/guide/limitations.md).
 
 ![The Command Center: a CTO, a Principal Engineer, four developers and the gates, with their state, model, context and cost](docs/assets/demo.gif)
@@ -30,16 +31,16 @@ before any of it counts. You decide what gets merged.
 **Just look.** On Linux x86-64 the demo needs no install, no account and no model:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.0.0rc10/dte-3.0.0rc10.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.0.0rc10/dte-3.0.0rc10.tar.gz.sha256
-sha256sum -c dte-3.0.0rc10.tar.gz.sha256 && tar xzf dte-3.0.0rc10.tar.gz
-./dte-3.0.0rc10/bin/dte-tui --demo        # q quits
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc1/dte-3.1.0rc1.tar.gz.sha256
+sha256sum -c dte-3.1.0rc1.tar.gz.sha256 && tar xzf dte-3.1.0rc1.tar.gz
+./dte-3.1.0rc1/bin/dte-tui --demo        # q quits
 ```
 
 **Install it.** No root, no Python packages:
 
 ```sh
-./dte-3.0.0rc10/install.sh                # copies into ~/.local
+./dte-3.1.0rc1/install.sh                # copies into ~/.local
 dte login                                 # opens the browser; the token stays in memory
 dte doctor                                # says what is missing
 ```
@@ -50,8 +51,18 @@ The [installation guide](docs/guide/installation.md) covers each one, building f
 
 ## Your first mission
 
-Start in a repository you can afford to test, with everything committed and its tests passing. Python (`pytest`) and Rust (`cargo test`)
-are recognised; for anything else, [say how to test it](docs/guide/installation.md#your-repository).
+Start with a new project, or with a repository you can afford to test, with everything committed. Python, Node, Go and Rust are
+recognised; for anything else, [say how to test it](docs/guide/installation.md#your-repository). A project without tests is fine: the first task has to bring them.
+
+```sh
+mkdir my-app && cd my-app                 # or go to a repository you have
+dte tui
+```
+
+The Command Center takes you through it, one step at a time: create or choose the project, its tests, trust, sign-in and the team.
+Then press `n`, write or paste what you want, and `Ctrl+S` sends it. If the CTO has a question, it appears there and you answer there.
+
+<details><summary>The same with commands</summary>
 
 ```sh
 cd my-repository
@@ -66,6 +77,7 @@ dte tui                                   # watch the team
 dte progress                              # merge only after `[DONE]` and `CTO: GO`
 git diff main...mission/M1                # read it, then merge it yourself
 ```
+</details>
 
 ## How it works
 
@@ -135,11 +147,19 @@ dte policy set memory_max_mib 4096        # per agent; there is a process limit 
 
 Policies apply from the next `dte start`: if the controller is running, `dte stop` first. The same goes for `--model`.
 
-| Provider | State | Limits |
+## Your team, your providers
+
+Each role can have its own provider, model and substitutes: screen 8 of the Command Center, or `dte team`. When a provider runs out of quota, fails or
+loses its login, the next on your list goes on with the same branch and the same work. Without a team, Claude holds every role.
+
+| Provider | Tested | Limits |
 |---|---|---|
-| **Claude Code** | the only one used in real missions | the caps above; your plan's limits are shown when it reports them |
-| Codex, Kilo, OpenCode, Kimi, Antigravity (`agy`) | adapters tested only with stand-ins; off by default; they have no network in the default sandbox | workers and memory, with `dte provider enable`; their usage is not read |
-| Ollama | detected, but cannot run tasks | none |
+| **Claude Code** | real missions with earlier versions; simulated with this one | the caps above; your plan's limits are shown when it reports them |
+| Codex, Antigravity (`agy`), OpenCode, Kilo | **simulated only**; off until you choose them; the agent can read the login it works with | workers, memory and output tokens; the dollar cap covers Claude only |
+| Kimi | **simulated only**; advice roles with you present, because its terms allow interactive use only | the same |
+| Ollama | not available: it serves models and cannot work by itself | none |
+
+[Providers and team](docs/guide/providers.md) explains sign-ins, substitution and what is not protected.
 
 ## The record so far
 
@@ -150,7 +170,8 @@ One run each, on the same Rust task, with a small model (Haiku). Single runs do 
 | 3.0.0rc6 | yes, 25 min | 113/113 | its final gate approved a small defect that it had noticed itself |
 | 3.0.0rc8 | no | not run | the plan came in the wrong form twice; it stopped before any code |
 | 3.0.0rc9 | no | 113/113 | the code was done; the final decision waited for ever at a permission question |
-| **3.0.0rc10** | **not run** | not run | that question is now refused, shown with the real Claude Code and a fake model |
+| 3.0.0rc10 | not run | not run | that question is now refused, shown with the real Claude Code and a fake model |
+| **3.1.0rc1** | **not run** | not run | guided use, several providers, substitution: with simulated agents only |
 
 Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.7 times as long and showed no better quality.
 
@@ -158,7 +179,7 @@ Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.
 
 Features are frozen. What comes next is proof, in this order and without dates:
 
-1. A real mission that finishes by itself with the current version.
+1. A real mission that finishes by itself with the current version, first with Claude and then with each other provider.
 2. The same on other Linux distributions. [Reports are welcome](https://github.com/Xwiuu/devteam-engine/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 3. An integration suite that contributors can run.
 

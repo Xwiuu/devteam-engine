@@ -10,7 +10,8 @@ SWITCHES, NUMBERS = ("agent_network", "check_network"), ("memory_max_mib", "task
 TEXTS, AMOUNTS = ("api_model",), ("api_max_usd",)
 # never opened, neither directly nor through a parent directory
 PRIVATE = (".ssh", ".gnupg", ".aws", ".config", ".claude", ".claude.json", ".codex", ".docker", ".kube", ".netrc",
-           ".git-credentials", ".devteam", ".devteam-elastic", ".local/share/keyrings")
+           ".git-credentials", ".devteam", ".devteam-elastic", ".local/share/keyrings",
+           ".gemini", ".kimi-code", ".local/share/opencode", ".local/share/kilo", ".local/share/kilo-uts", ".local/state/dte/logins")
 
 
 def load(state):

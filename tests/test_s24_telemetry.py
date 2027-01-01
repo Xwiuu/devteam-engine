@@ -67,7 +67,7 @@ def test_the_command_finds_the_screen_and_says_when_it_is_missing(env, monkeypat
     run = lambda *a: cli.run(cli.parser().parse_args(["tui", *a]))
     monkeypatch.setenv("DTE_TUI_BIN", "/x/dte-tui")
     run("--ascii", "--no-motion")
-    assert ran == [["/x/dte-tui", "--state", str(env["p"].state), "--ascii", "--no-motion"]]
+    assert ran == [["/x/dte-tui", "--repo", str(env["p"].repo), "--state", str(env["p"].state), "--ascii", "--no-motion"]]
     monkeypatch.chdir(tmp_path)
     run("--demo")
     assert ran[-1] == ["/x/dte-tui", "--demo"]

@@ -102,7 +102,7 @@ def test_nothing_is_written_to_the_project(tmp_path):
     os.chmod(tmp_path, 0o500)
     try:
         before = sorted((p.name, p.stat().st_mtime_ns) for p in tmp_path.iterdir())
-        for tab in ("overview", "agents", "tasks", "usage", "research", "metrics", "logs"):
+        for tab in ("overview", "agents", "tasks", "usage", "research", "metrics", "logs", "team", "setup"):
             subprocess.run([BUILT, "--state", tmp_path, "--once", "--tab", tab], check=True, capture_output=True)
         assert sorted((p.name, p.stat().st_mtime_ns) for p in tmp_path.iterdir()) == before
     finally:

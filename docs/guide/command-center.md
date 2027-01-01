@@ -1,7 +1,8 @@
 # Command Center
 
-`dte tui` opens it for the project in the current directory. `dte tui --demo` plays a simulated mission and needs no project.
-It only reads: closing it, or never opening it, changes nothing for the team.
+`dte tui` opens it for the project in the current directory, which may be empty.
+`dte tui --demo` plays a simulated mission and needs no project. Everything it does is a `dte` command you could type; the controller decides.
+Closing it changes nothing for the team, which goes on working.
 
 ## Screens
 | Key | Screen | Shows |
@@ -13,9 +14,16 @@ It only reads: closing it, or never opening it, changes nothing for the team.
 | `5` | Research | claims with their verification state, earlier missions, lessons recorded |
 | `6` | Metrics | first-pass rate, times, rework, host and process resources |
 | `7` | Logs | the event log |
+| `8` | Team | provider, model and substitutes of each role; presets; `enter` changes it |
+| `9` | Setup | what this project still needs, in order; `enter` does it. Your projects are here too |
+
+## Giving work
+`n` opens the editor for a mission, or for your answer when the CTO asks. Paste as much as you like: nothing is cut, and a text over the limit is refused
+with its size. `Ctrl+R` switches between building and research, `Ctrl+S` sends, `Esc` closes and keeps the draft until you leave the Command Center.
+`x` lists what can be done now: start, stop, retry, answer. Anything that removes a protection explains itself and waits for `y`.
 
 Other keys: arrows or `j`/`k` select, `enter` opens details, `a` opens the agent's **real terminal** in Herdr (detach with
-Herdr's own key and you are back), `m` motion, `g` ASCII, `?` help, `q` quit. The mouse works on tabs, agents and tasks.
+Herdr's own key and you are back), `m` motion, `g` ASCII, `?` help, `r` reads again, `q` quits. The mouse works on tabs, agents and tasks.
 Under 100 columns or 32 rows the overview becomes a list. Options: `--ascii`, `--no-motion`, `--no-mouse`; `NO_COLOR` is honoured.
 ASCII is chosen automatically when the locale is not UTF-8.
 
