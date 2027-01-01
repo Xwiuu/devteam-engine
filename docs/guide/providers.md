@@ -9,7 +9,7 @@ Who works for each role is your choice: `dte tui`, screen 8, or `dte team`. With
 | Provider | Tested | Works in missions | Login | Login visible to the agent |
 |---|---|---|---|---|
 | Claude Code | real (engine up to 3.0.0rc9); simulated for 3.1 | yes | `dte login` (subscription token of the official CLI) | no: it stays outside the sandbox |
-| Codex | simulated; the real CLI was run without a model call | yes | your own `codex login` | yes, read-only; commands it runs are denied the file |
+| Codex | one small real task in 3.1.0rc1; the rest simulated | yes | your own `codex login` | yes, read-only; commands it runs are denied the file |
 | Antigravity | simulated | yes | `dte provider login agy` | yes, read-only |
 | OpenCode | simulated | yes | `dte provider login opencode` | yes, read-only |
 | Kilo Code | simulated | yes | `dte provider login kilo` | yes, read-only |

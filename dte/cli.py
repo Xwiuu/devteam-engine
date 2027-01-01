@@ -7,7 +7,7 @@ from . import __version__, adaptive, assurance, bootstrap, broker, egress, setup
 from .checkpoint import Checkpoints, reconcile
 from .claude import Claude
 from .controller import Controller, PACKAGE, ROLES
-from .gitio import git
+from .gitio import ELSEWHERE, git
 from .project import Project, ProjectError
 from .records import Records
 from .store import Store, ControllerBusy, DuplicateTask, InvalidTransition
@@ -127,7 +127,7 @@ def cmd_start(p, args):
         return 0
     allowed = policy.load(p.state)
     if not allowed["trusted"]:
-        raise Stop("this project is not trusted: review it, then `dte trust`")
+        raise Stop(f"{p.repo} is not trusted: review it, then `dte trust`")
     strict = not cfg["unguarded"] and cfg["isolation"] == "strict"
     if not strict and mission.load(p.state):            # finished ones too: their checks run again as regressions
         raise Stop("this project had a mission, whose checks were written by a model: they only run in the strict sandbox")
@@ -147,7 +147,10 @@ def cmd_start(p, args):
             print(f"started: session {p.session}; `dte attach` to open it")
             return 0
         time.sleep(0.5)
-    raise Stop("controller is running but the permanent panes are not all up: see `dte status`")
+    waiting = [r for r, _ in ROLES if r not in runtime.panes()]
+    why = Store(p.state).load().get("failing_why", {})
+    print(f"started: the controller is at work and keeps trying; not open yet: {', '.join(r + (f' ({why[r]})' if r in why else '') for r in waiting) or 'none'}")
+    return 0
 
 
 def cmd_attach(p, args):
@@ -194,7 +197,7 @@ def cmd_status(p, args):
     print(f"project: {p.repo}\nsession: {p.session}\ncontroller: {'running' if running else 'stopped'}")
     print(f"resources: {mib} MiB available, pressure {psi}; ceiling {settings(p)['max_workers']} workers")
     if data.get("failing_roles"):
-        print(f"permanent roles that keep failing: {data['failing_roles']} (see events.jsonl)")
+        print("permanent roles that do not open: " + "; ".join(f"{r}: {data.get('failing_why', {}).get(r, 'see events.jsonl')}" for r in data["failing_roles"]))
     for name, entry in data.get("down", {}).items():
         if entry["until"] is None:
             print(f"provider down: {name} ({entry['class']}); after fixing it: dte provider reset {name}")
@@ -263,8 +266,21 @@ def cmd_profile(p, args):
     return 0
 
 
+def _confirm_trust(repo):
+    """Which folder, before it is trusted. Without a terminal the command itself is the answer: the Command Center has asked already."""
+    if sys.stdin.isatty():
+        try:
+            said = input(f"{repo}\nAgents will run the code in this folder, confined. Trust it? [y/N] ")
+        except EOFError:
+            said = ""
+        if said.strip().lower() not in ("y", "yes"):
+            raise Stop("not trusted: nothing changed")
+
+
 def cmd_policy(p, args):
     if args.cmd == "trust":
+        if not args.revoke:
+            _confirm_trust(p.repo)
         policy.trust(p.state, p.repo, args.revoke)
         Store(p.state).event("project", "trust-revoked" if args.revoke else "trusted", str(p.repo))
     elif args.action == "set":
@@ -273,13 +289,15 @@ def cmd_policy(p, args):
         policy.allow(p.state, args.action.removeprefix("allow-"), args.path)
     if args.cmd == "policy" and args.action:
         Store(p.state).event("project", f"policy-{args.action}", getattr(args, "path", getattr(args, "key", "")))
-        print("applies from the next `dte start`")
     current = policy.load(p.state)
     print(f"project: {p.repo}: " + ("trusted" if current["trusted"] else "not trusted"))
     for key, value in current.items():
         if key != "trusted":
             print(f"  {key} = {value}")
     print("  git: a worker writes only its own task branch and never publishes (`dte release` is the operator's)")
+    if args.cmd == "policy" and args.action:
+        what = f"{args.key} = {current[args.key]}" if args.action == "set" else f"{args.action} {args.path}"
+        print(f"{what}: applies from the next `dte start`" + (" (`dte stop` first: the team is running)" if controller_process(p) else ""))
     return 0
 
 
@@ -320,7 +338,7 @@ def cmd_team(p, args):
         Store(p.state).event("project", f"team-{a}", getattr(args, "role", getattr(args, "name", "")))
     now = team.load(p.state)
     if not now:
-        print("no team set: Claude in every role\npresets: " + ", ".join(team.presets(p.state)))
+        print("presets: " + ", ".join(team.presets(p.state)) + "\nno team set: Claude in every role")
         return 0
     label = lambda s: s["provider"] + (f":{s['model']}" if s["model"] else "")
     for role in team.ROLES:
@@ -328,6 +346,11 @@ def cmd_team(p, args):
         ready, why = providers.adapter(first["provider"], None, p.state).availability()
         print(f"{role:19} {label(first):32} " + (" then " + ", ".join(label(s) + (f" (not by itself: {s['refused']})" if s["refused"] else "") for s in rest) if rest else "")
               + ("" if ready else f"  [{why}]"))
+    if a == "set":
+        first, *rest = team.seats(p.state, args.role)
+        print(f"{args.role} is {label(first)}" + "".join(f", then {label(s)}" + (" (not by itself)" if s["refused"] else "") for s in rest) + ": from the next session it starts")
+    elif a:
+        print(f"team {a}: {args.name}")
     return 0
 
 
@@ -339,6 +362,7 @@ def cmd_setup(args):
         Project.init(here)
         print("first commit made" if made else "there was already a commit")
     elif args.action == "trust":
+        _confirm_trust(Project.locate(here).repo)
         p = Project.init(here)
         policy.trust(p.state, p.repo, False)
         Store(p.state).event("project", "trusted", str(p.repo))
@@ -985,9 +1009,11 @@ def run(args):
         print(path)
         return 0
     try:
-        p = Project.open(os.getcwd())
-    except ProjectError:
+        p = Project.open(os.getcwd(), ending=args.cmd == "stop" or args.cmd == "trust" and args.revoke)
+    except ProjectError as e:
         if args.cmd == "doctor":
+            if "your HOME" in str(e):
+                print(f"this folder: {e}")
             return cmd_doctor(None, args)
         if args.cmd == "tui":
             return cmd_tui(None, args)
@@ -1145,6 +1171,8 @@ def run(args):
 
 
 def main():
+    for name in ELSEWHERE:                              # for every git this process, the controller and the agents start
+        os.environ.pop(name, None)
     try:
         return run(parser().parse_args())
     except (ProjectError, Stop, ControllerBusy, InvalidTransition, ValueError, github.Unavailable) as e:

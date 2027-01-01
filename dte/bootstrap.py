@@ -4,7 +4,8 @@ import json, os, re, subprocess
 from pathlib import Path
 
 from . import profiles, quality
-from .gitio import git, GitError
+from .gitio import git, inherited, GitError
+from .project import holds_home, home_repository
 
 # never taken into a first commit without the owner naming them one by one
 PRIVATE = re.compile(r"(^|/)(\.env(\..+)?|.*\.(pem|key|p12|pfx|kdbx)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|\.netrc|\.npmrc|\.pypirc)$", re.I)
@@ -17,16 +18,19 @@ class Refused(ValueError): pass
 def _git(path, *args):
     """As the owner, with their identity, but no hook of theirs and no prompt."""
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-C", str(path), *args], capture_output=True, text=True,
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                          env={**inherited(), "GIT_TERMINAL_PROMPT": "0"})
 
 
 def look(path):
-    """What is there: {"repository", "root", "commits", "loose": files nobody committed}."""
+    """What is there: {"repository", "root", "commits", "loose": files nobody committed, "outer"}. A repository that
+    holds the owner's HOME is not this folder's: it is named in "outer" and left alone."""
     path = Path(path)
     top = _git(path, "rev-parse", "--show-toplevel") if path.is_dir() else None
     if not top or top.returncode:
         return {"repository": False, "root": str(path), "commits": False, "loose": []}
     root = top.stdout.strip()
+    if outer := home_repository(root, _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()):
+        return {"repository": False, "root": str(path.resolve()), "commits": False, "loose": [], "outer": outer}
     commits = _git(root, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
     # names only: `git status` would run the filters this folder's own configuration names, and nobody trusted it yet
     listed = "" if commits else _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout
@@ -52,9 +56,12 @@ def unsafe(root, names):
 def create(path):
     """A new folder (or an empty one) with a repository in it."""
     path = Path(os.path.expanduser(str(path))).absolute()
-    home = Path.home().resolve()
-    if home.is_relative_to(path.resolve()):
+    if holds_home(path):
         raise Refused(f"{path} is or contains HOME: choose a folder of its own")
+    if ".git" in path.resolve().parts or home_repository(path, path):
+        raise Refused(f"{path} is inside the data of a Git repository: choose another folder")
+    if look(path).get("outer") and (path / ".git").exists():             # a linked worktree or a submodule: `git init` would write into HOME's own
+        raise Refused(f"{path} is part of the repository that holds your HOME: choose another folder")
     if path.exists() and not path.is_dir():
         raise Refused(f"{path} is a file")
     if (found := look(path))["repository"] and Path(found["root"]).resolve() != path.resolve():
@@ -70,7 +77,7 @@ def first_commit(root, language="", include=False):
     are committed only when the owner said so, and never one that looks like a credential."""
     found = look(root)
     if not found["repository"]:
-        raise Refused(f"{root} is not a git repository")
+        raise Refused(f"{root} is not a git repository" + (f" of its own: that of {found['outer']} holds your HOME and is never used" if found.get("outer") else ""))
     root = Path(found["root"])
     if found["commits"]:
         return False

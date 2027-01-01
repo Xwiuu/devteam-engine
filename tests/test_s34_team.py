@@ -241,3 +241,13 @@ def test_research_on_a_project_without_tests_stops_before_anybody_is_paid(monkey
     m = {"id": "M1", "kind": "research", "base": "x"}
     assert mission.research.applies(m) and not mission._baseline(SimpleNamespace(p=SimpleNamespace(state="")), m)
     assert "no tests yet" in said[0] and not m.get("baseline")
+
+
+def test_idle_panes_of_a_team_open_while_its_provider_is_paused(crew):
+    crew["team"]["CTO"] = [("claude", "opus", "")]
+    ctl = crew["make"]()
+    ctl.mark_down("claude", failure.PROJECT_LIMIT)
+    started = []
+    ctl.launch = lambda role, row, argv, cwd, *a: started.append(role)
+    ctl.permanent()
+    assert "CTO" in started and ctl.store.load()["failing_roles"] == [] and ctl.staff("CTO")[0] is None      # open, and still asked nothing

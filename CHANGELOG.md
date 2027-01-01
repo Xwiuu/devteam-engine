@@ -2,6 +2,20 @@
 
 Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are written as Python writes them: `3.0.0rc10` is the tenth candidate for 3.0.0.
 
+## 3.1.0rc2 (2027-01-01, experimental)
+Fixes what the first real mission of rc1 found. Tested with simulated agents only; no real mission has run with this version.
+
+**Fixed**
+- **If your home directory is a Git repository, an empty folder inside it was taken for that repository.** rc1 registered it, and its Setup offered to trust it. A repository that is or contains your home is now refused by the Command Center, every command and the controller, and the folder is offered a repository of its own. So are linked worktrees and submodules of that repository. Setting up a project never changes the one of your home. If an earlier version registered it, `dte stop` and `dte trust --revoke` still work there; stopping a task that is running there saves its work as a reference in that repository.
+- `GIT_DIR` and similar variables in the shell no longer choose the repository: the folder does.
+- After a change of team, the notice shows that change, not the line of another role.
+- `dte start` no longer reports a failure when the controller works and some roles open late, and idle roles open although their provider is paused.
+
+**Changed**
+- Setup, and `dte trust` in a terminal, show the full path of the folder and ask before trusting it.
+- A question that does not fit in the window cannot be answered with yes until it is enlarged.
+- The spending limit can be set in the Command Center. Team, Setup and Usage say which providers' cost is neither measured nor limited: all but Claude.
+
 ## 3.1.0rc1 (2027-01-01, experimental)
 Tested with simulated agents only. No real mission has run with this version, and no provider other than Claude has worked in it with a real model.
 

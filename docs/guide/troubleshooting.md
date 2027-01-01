@@ -17,6 +17,8 @@ Start with `dte doctor`. It changes nothing and calls no provider. Inside a repo
 | What you see | What to do |
 |---|---|
 | The first `dte run` stops and asks for trust | read the repository, then `dte trust` and run it again |
+| `... is or contains your HOME: it is never a DTE project` | your home directory is a Git repository, and this folder has none of its own. In the folder, `dte new .` (or Setup, "Create one here"). The repository of your home is not touched. Its worktrees and submodules are refused too. In a container, this also happens when the user's home is the project folder: give the user another home |
+| `dte start` says roles are `not open yet` | the controller works and goes on trying; the message and `dte status` say why |
 | `no quality profile fits this repository` | [say how to test it](installation.md#your-repository) |
 | `dte run` refuses to begin | commit or ignore everything, untracked files included; the mission starts from a commit |
 | Calls are refused after `api_model` was set | the model in use has to match it: `dte stop`, then `dte start --model haiku` |

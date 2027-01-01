@@ -63,6 +63,8 @@ pub struct App {
     pub stale: bool,
     /// Windows that wait until the person has closed the one they are typing in.
     pub waiting: VecDeque<Modal>,
+    /// The window is too small for the whole question: nobody can agree to what they cannot read.
+    pub cut: bool,
 }
 
 impl App {
@@ -91,6 +93,7 @@ impl App {
             busy: None,
             stale: false,
             waiting: VecDeque::new(),
+            cut: false,
         };
         app.update(world);
         app
@@ -123,6 +126,19 @@ impl App {
             self.row = todo(&setup);
         }
         self.setup = Some(setup);
+    }
+
+    /// Providers at work, or chosen, whose cost nobody measures: the figures in US$ leave them out.
+    pub fn unpriced(&self) -> Vec<String> {
+        let none = Value::Null;
+        let seats = self.setup.as_ref().unwrap_or(&none)["team"].as_object().into_iter().flat_map(|t| t.values());
+        let allowed = control::list(self.setup.as_ref().unwrap_or(&none), "providers").iter().filter(|p| p["authorized"] == true).map(|p| text(p, "id"));
+        let chosen = seats.flat_map(|s| control::list(s, "fallback").iter().chain([s]).map(|x| text(x, "provider")).collect::<Vec<_>>());
+        let mut out: Vec<String> =
+            chosen.chain(allowed).chain(self.world.sessions.values().map(|s| s.provider.clone())).filter(|p| !p.is_empty() && p != "claude").collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     fn step(&mut self, by: isize) {
@@ -295,6 +311,8 @@ impl App {
             .iter()
             .map(|(n, class, _)| (format!("Try {n} again (paused: {class})"), Do::Job(Job::new(&format!("clear the pause of {n}"), &["provider", "reset", n]))));
         out.extend(down);
+        let limit = control::list(setup, "steps").iter().find(|s| s["id"] == "budget").map(control::offers);
+        out.extend(limit.unwrap_or_default().into_iter().map(|(_, what)| ("Spending limit".to_string(), what)));
         out.push(("Team: who does what".into(), Do::Show(TEAM)));
         out.push(("Team presets".into(), Do::Menu("team presets".into(), control::presets(setup))));
         out.push(("Setup".into(), Do::Show(SETUP)));
@@ -459,7 +477,7 @@ impl App {
                 _ => {}
             },
             Modal::Confirm { what, .. } => match k.code {
-                KeyCode::Char('y') => {
+                KeyCode::Char('y') if !self.cut => {
                     let what = what.clone();
                     return self.perform(what);
                 }
@@ -680,6 +698,34 @@ mod tests {
         press(&mut app, Enter);
         let Act::Run(again) = press(&mut app, Enter) else { panic!() };
         assert_eq!(again.args, job.args);
+    }
+
+    #[test]
+    fn the_spending_limit_is_set_from_the_screen_and_says_whom_it_leaves_out() {
+        let mut app = app(true);
+        let mut setup = app.setup.clone().unwrap();
+        for s in setup["steps"].as_array_mut().unwrap().iter_mut().filter(|s| s["id"] == "budget") {
+            *s = serde_json::from_str(r#"{"id":"budget","title":"Spending limit","state":"done","detail":"none","actions":[{"label":"Set the limit","args":["policy","set","api_max_usd"],"ask":"US$"}]}"#).unwrap();
+        }
+        app.learn(setup);
+        let (_, what) = app.actions().into_iter().find(|(l, _)| l == "Spending limit").unwrap();
+        app.perform(what);
+        words(&mut app, "0.50");
+        let Act::Run(job) = press(&mut app, Enter) else { panic!() };
+        assert_eq!(job.args, ["policy", "set", "api_max_usd", "0.50"]);
+        assert_eq!(app.unpriced(), ["codex"]);
+    }
+
+    #[test]
+    fn nobody_agrees_to_a_question_that_does_not_fit() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut app = app(true);
+        let path = "/long/path".repeat(40);
+        app.perform(Do::Confirm(path, Job::new("trust", &["setup", "trust"])));
+        for (w, h, fits) in [(40, 8, false), (30, 6, false), (120, 40, true)] {
+            Terminal::new(TestBackend::new(w, h)).unwrap().draw(|f| crate::view::draw(f, &mut app)).unwrap();
+            assert_eq!(matches!(press(&mut app, Char('y')), Act::Run(_)), fits);
+        }
     }
 
     #[test]
