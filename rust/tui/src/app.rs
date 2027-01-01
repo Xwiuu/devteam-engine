@@ -119,7 +119,7 @@ impl App {
     /// A new answer of `dte setup --json`. On the Setup screen the selection goes to what is to be done now.
     pub fn learn(&mut self, setup: Value) {
         let todo = |s: &Value| control::list(s, "steps").iter().position(|x| x["state"] == "todo").unwrap_or(0);
-        if self.tab == SETUP && self.setup.as_ref().map(&todo) != Some(todo(&setup)) {
+        if self.tab == SETUP && self.setup.as_ref().map(todo) != Some(todo(&setup)) {
             self.row = todo(&setup);
         }
         self.setup = Some(setup);
