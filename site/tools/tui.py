@@ -1,14 +1,16 @@
-"""Packs recordings of `dte tui --demo` (made by tools/record.py) into public/data/tui-{wide,narrow}.json.
+"""Packs recordings of `dte tui --demo` (made by tools/record.py) and of a first use (tools/first.py) into public/data/tui-{wide,narrow}.json.
 usage: python tools/tui.py DIR_WITH_RECORDINGS      Two frames a second; equal rows are stored once."""
 import json, sys
 from pathlib import Path
 src, out = Path(sys.argv[1]), Path(__file__).resolve().parents[1] / "public/data"
-TITLES = {"1": "Overview", "2": "Agents", "3": "Tasks", "4": "Usage", "5": "Research", "6": "Metrics", "8": "Team"}
-for name, prefix, keys in (("wide", "w", "1234568"), ("narrow", "n", "134")):
+TITLES = {"1": "Overview", "2": "Agents", "3": "Tasks", "4": "Usage", "5": "Research", "6": "Metrics", "8": "Team", "s": "First use"}
+for name, prefix, keys in (("wide", "w", "s1234568"), ("narrow", "n", "s134")):
     styles, rows, screens = {}, {}, {}
     for k in keys:
+        # "s" is a person's first use, recorded by tools/first.py; the others are the demo, and share its minute
         rec, frames, i = json.loads((src / f"cap-{prefix}{k}.json").read_text()), [], 0
-        for step in range(2, 126):
+        if k == "s": rec = rec["frames"]
+        for step in range(1, int(rec[-1][0] * 2) + 1) if k == "s" else range(2, 126):
             while i + 1 < len(rec) and rec[i + 1][0] <= step / 2: i += 1
             f = []
             for row in rec[i][1]:

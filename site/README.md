@@ -1,6 +1,6 @@
 # DEVTEAM ENGINE site
 
-Static, bilingual landing page for the experimental release 3.1.0rc2. Astro, TypeScript, GSAP and Lenis. It is separate from the engine and uses nothing from it at run time.
+Static, bilingual landing page for the experimental release 3.1.0rc3. Astro, TypeScript, GSAP and Lenis. It is separate from the engine and uses nothing from it at run time.
 
 ```sh
 npm ci

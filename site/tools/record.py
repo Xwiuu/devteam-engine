@@ -1,4 +1,4 @@
-# Runs the released dte-tui --demo in a pty and stores its screens as styled cells.
+# Runs the released dte-tui --demo in a pty and stores its screens as styled cells. usage: record.py DTE_TUI '[[SECOND,KEYS],...]' OUT.json SECONDS_AFTER
 import os,pty,sys,time,json,select,fcntl,termios,struct,signal
 import pyte
 W,H=int(os.environ.get("CW",132)),int(os.environ.get("CH",38))

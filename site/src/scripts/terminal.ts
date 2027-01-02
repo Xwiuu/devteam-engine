@@ -1,4 +1,4 @@
-/** Recordings of `dte tui --demo`, packed by tools/tui.py. Used at build time for the still and in the page for the replay. */
+/** Recordings of `dte tui --demo`, and of a first use (screen "s"), packed by tools/tui.py. Used at build time for the still and in the page for the replay. */
 export interface Recording {
   cols: number; lines: number; fps: number;
   styles: [string, string, number][]; rows: (number | string)[][];

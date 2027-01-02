@@ -4,7 +4,7 @@ import type { Words } from '../i18n/en';
 import { rowHtml, frameRows, type Recording } from '../scripts/terminal';
 const load = (n: string): Recording => JSON.parse(fs.readFileSync(`public/data/tui-${n}.json`, 'utf8'));
 const kinds = [['wide', load('wide')], ['narrow', load('narrow')]] as const;
-const screens = Object.entries(kinds[0][1].screens);
+const screens = Object.entries(kinds[0][1].screens).sort(([a], [b]) => +(b === 's') - +(a === 's')); // the first use comes first
 interface Props { t: Words }
 const { t } = Astro.props; const c = t.cc;
 const START = 28; // four developers at work, for the next eight seconds

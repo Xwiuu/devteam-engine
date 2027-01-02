@@ -46,11 +46,11 @@ const clear = () => fs.readdirSync(tmp).filter((f) => f.startsWith('f')).forEach
   for (let f = 0; f < 48; f++) { await p.evaluate(({ all, names, W, H, k }) => { const x = document.querySelector('canvas').getContext('2d'); x.fillStyle = '#0b0f0d'; x.fillRect(0, 0, W, H); all.forEach((b, i) => { const cx = Math.round((i + .5) * W / 8); for (let j = 0; j < 32; j++) for (let q = 0; q < 32; q++) if (b[j * 32 + q]) { x.fillStyle = b[j * 32 + q] === 2 ? '#ee6a50' : '#eef2ea'; x.fillRect(cx + (q - 16) * k, 20 + j * k, k - 1, k - 1); } x.fillStyle = '#a3b0a6'; x.font = '14px B'; x.textAlign = 'center'; x.fillText(names[i], cx, 184); }); }, { all: ROLES.map((r, i) => bits(r, doing[i], f)), names, W, H, k }); await p.screenshot({ path: `${tmp}/f${String(f).padStart(4, '0')}.png` }); }
   await p.close(); gif('crew.gif', 8, 16); clear();
 }
-{ // the Command Center: the recording of `dte tui --demo`, played at twice its speed
+{ // the Command Center: a first use, then the recording of `dte tui --demo`, played at twice their speed
   const r = JSON.parse(fs.readFileSync('public/data/tui-wide.json', 'utf8')), fs_ = 13, W = Math.ceil(r.cols * fs_ * .6) + 24, H = Math.ceil(r.lines * fs_ * 1.22) + 24;
   const p = await b.newPage({ viewport: { width: W, height: H } }); await p.setContent(`<style>${CSS}body{background:#000;padding:12px}pre{font:${fs_}px/1.22 T;color:#d8ded7}</style><pre></pre>`); await p.evaluate(() => document.fonts.load('13px T'));
   const w = await p.evaluate(() => { const s = document.createElement('span'); s.textContent = '0'.repeat(100); document.querySelector('pre').append(s); return s.getBoundingClientRect().width / 100; }); await p.setViewportSize({ width: Math.ceil(w * r.cols) + 24, height: H });
-  const show = [['1', 26, 46], ['2', 46, 56], ['3', 56, 66], ['4', 66, 74], ['8', 74, 82], ['1', 82, 116], ['1', 10, 26]]; let n = 0;
+  const show = [['s', 0, r.screens.s.frames.length], ['1', 26, 46], ['2', 46, 56], ['3', 56, 66], ['4', 66, 74], ['8', 74, 82], ['1', 82, 116], ['1', 10, 26]]; let n = 0;
   for (const [s, a, z] of show) for (let f = a; f < z; f++) { await p.evaluate((h) => { document.querySelector('pre').innerHTML = h; }, frameRows(r, s, f).map((i) => rowHtml(r, i)).join('\n')); await p.screenshot({ path: `${tmp}/f${String(n++).padStart(4, '0')}.png` }); }
   await p.close(); gif('demo.gif', 4, 24);
 }
