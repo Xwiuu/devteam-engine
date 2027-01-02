@@ -146,6 +146,20 @@ def sane(record):
     return out
 
 
+def offered(name):
+    """(models a person may choose, where the names come from). Codex keeps, beside its login, the list its own account was last given: only names
+    are read there. Nobody else here says it without being run, so theirs are the names of their documentation."""
+    if name == "codex":
+        try:
+            found = json.loads(read_regular(Path.home() / ".codex/models_cache.json") or b"")["models"]
+            names = [m["slug"] for m in found if m.get("visibility") == "list" and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,60}", m["slug"])]
+            if names:
+                return names[:20], "account"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            pass
+    return list(SPECS[name].models), "documentation"
+
+
 class Headless(Adapter):
     """A CLI started once per turn, whose JSON output agent_run.py turns into one record. It ends with its turn, never asks, and the
     boundary is the sandbox around it: its own permission questions are off."""

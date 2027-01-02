@@ -11,7 +11,7 @@ HINTS = (("memory", "close other programs or lower `--max-workers`; admission re
          ("stalled", "`dte attach`: the CLI may sit on a startup, trust or provider dialog the terminal cannot detect"),
          ("marked down", "fix the provider, then `dte provider reset <name>`"),
          ("PROJECT_LIMIT", "this project's own ceiling: raise api_max_usd, api_max_tokens or api_max_requests with `dte policy set`, "
-                           "`dte stop`, `dte provider reset claude`, `dte start`"),
+                           "then `dte provider reset claude`"),
          ("AUTH", "Claude: `dte login`; others: their own login. Then `dte provider reset <name>`"))
 
 

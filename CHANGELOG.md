@@ -2,6 +2,26 @@
 
 Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are written as Python writes them: `3.0.0rc10` is the tenth candidate for 3.0.0.
 
+## 3.1.0rc3 (2027-01-01, experimental)
+The Command Center can be used without reading anything first. Tested with simulated agents only; no real mission has run with this version.
+
+**New**
+- `dte tui` looks at the folder and asks for what is missing, one question at a time, until a mission can start. A project of an earlier version keeps its settings.
+- The Overview asks "What are we building today?" and takes the text there. Before anything starts it shows the team, the spending limit and the risks.
+- Team presets: Economy, Balanced, Maximum quality, or your own. A preset of yours with one of these names is kept.
+- `Ctrl+P` finds every command; buttons, menus and the right button of the mouse do the same as the keys. Each screen says what the next step is.
+- An interrupted mission shows a button to resume it. A failure says what happened and offers what solves it.
+- Codex models are read from the list its own program keeps on this computer.
+
+**Fixed**
+- A refused sign-in says why instead of closing at once.
+
+**Changed**
+- Missing programs, and limits that systemd cannot apply, are told in Setup instead of when the team starts.
+- The ceilings `api_max_usd`, `api_max_tokens` and `api_max_requests` apply to a running team at its next pass. They used to wait for the next `dte start`. Stop your teams before you upgrade: one started by an earlier version goes on as before.
+- The first use of a provider whose login an agent can read is always asked about, and so is removing a spending limit.
+- `Esc` no longer leaves the Command Center: `q` does, or `Ctrl+C` while writing.
+
 ## 3.1.0rc2 (2027-01-01, experimental)
 Fixes what the first real mission of rc1 found. Tested with simulated agents only; no real mission has run with this version.
 

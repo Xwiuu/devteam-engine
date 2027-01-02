@@ -87,6 +87,9 @@ def serve(p):
             try:
                 if ways:
                     ways.sync()
+                    with contextlib.suppress(OSError, ValueError):       # a ceiling the owner sets holds for the team that is running
+                        now = policy.load(p.state)
+                        api.limits = {**api.limits, "requests": now["api_max_requests"], "tokens": now["api_max_tokens"], "usd": now["api_max_usd"]}
                 ctl.tick()
                 last = ""
             except Exception as e:                      # a failed pass must not end supervision
@@ -297,7 +300,9 @@ def cmd_policy(p, args):
     print("  git: a worker writes only its own task branch and never publishes (`dte release` is the operator's)")
     if args.cmd == "policy" and args.action:
         what = f"{args.key} = {current[args.key]}" if args.action == "set" else f"{args.action} {args.path}"
-        print(f"{what}: applies from the next `dte start`" + (" (`dte stop` first: the team is running)" if controller_process(p) else ""))
+        ceiling = args.action == "set" and args.key.startswith("api_max_")
+        print(f"{what}: applies " + ("to the running team at its next pass" if ceiling and controller_process(p) else "from the next `dte start`" +
+                                     (" (`dte stop` first: the team is running)" if controller_process(p) else "")))
     return 0
 
 
@@ -361,6 +366,9 @@ def cmd_setup(args):
         made = bootstrap.first_commit(here, include=args.include_files)
         Project.init(here)
         print("first commit made" if made else "there was already a commit")
+    elif args.action == "seen":
+        Project.open(here).seen()
+        print("everything this project had is kept")
     elif args.action == "trust":
         _confirm_trust(Project.locate(here).repo)
         p = Project.init(here)
@@ -692,6 +700,7 @@ def parser():
     ready = ready.add_subparsers(dest="action")
     ready.add_parser("commit").add_argument("--include-files", action="store_true", help="commit the files that are already here, in your name")
     ready.add_parser("trust")
+    ready.add_parser("seen", help="stop saying that this project comes from an earlier version")
     own = ready.add_parser("tests")
     own.add_argument("command", help="must write a JUnit XML report to \"$DTE_REPORT\"")
     own.add_argument("--tests", action="append", default=[], help="glob of test files")

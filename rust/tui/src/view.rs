@@ -2,10 +2,11 @@
 use crate::app::{App, Hit, SETUP, TABS, TEAM};
 use crate::crew::{Kind, Member, Mood};
 use crate::fmt::{clock, count, or_dash, span};
-use crate::{panels, sprites};
+use crate::{guide, panels, sprites};
 use dte_core::admission;
 use dte_core::json::clean;
 use dte_core::world::World;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -62,10 +63,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.cut = true; // no window is drawn here, so no question can be answered
         f.render_widget(Paragraph::new(format!("{}{}", if app.world.demo { "DEMO " } else { "" }, phase(&app.world))).wrap(Wrap { trim: true }), all);
     } else {
-        let [head, tabs, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(all);
+        let tall = if all.height >= 20 { 2 } else { 1 };
+        let [head, tabs, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1), Constraint::Length(tall)]).areas(all);
         header(f, app, head);
-        tab_bar(f, app, tabs);
+        if !app.guide {
+            tab_bar(f, app, tabs);
+        }
         match app.tab {
+            _ if app.guide => panels::guide(f, app, tabs, body),
             0 if body.width >= 100 && body.height >= 28 => stage(f, app, body),
             0 => compact(f, app, body),
             1 => agents(f, app, body),
@@ -79,7 +84,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         footer(f, app, foot);
         if app.help {
-            help(f, body);
+            help(f, app, body);
         }
         panels::modal(f, app, body);
     }
@@ -106,9 +111,12 @@ fn header(f: &mut Frame, app: &App, area: Rect) {
     let live = if w.demo {
         Span::from(" DEMO: simulated data ").black().on_yellow().bold()
     } else if w.controller.is_some() {
-        Span::from("● controller running").green()
+        let working = w.mission.as_ref().is_some_and(|m| !matches!(m.phase.as_str(), "DONE" | "BLOCKED" | "WAITING_OWNER"));
+        Span::from(if working { "● team at work" } else { "● team ready" }).green()
+    } else if app.repo.is_some() && app.setup.as_ref().is_some_and(|s| s["ready"] != true) {
+        Span::from("○ setting up").fg(Color::Yellow)
     } else {
-        Span::from("○ controller stopped").fg(DIM)
+        Span::from("○ team not running").fg(DIM)
     };
     let color = w.mission.as_ref().map_or(DIM, |m| state_color(&m.phase));
     let left = Line::from(vec![
@@ -142,42 +150,118 @@ fn tab_bar(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn footer(f: &mut Frame, app: &App, area: Rect) {
-    let waits = app.world.mission.as_ref().is_some_and(|m| matches!(m.phase.as_str(), "WAITING_OWNER" | "BLOCKED"));
-    let line = if let Some(next) = panels::next(app).filter(|_| waits && !app.notice.is_empty()) {
-        Line::from(format!(" {next}  ({})", app.notice)).yellow() // what waits for a person is never hidden by what was just done
+/// What was just said, or what to do next; under it, when there is room, the keys that work here. Each one can be clicked.
+fn footer(f: &mut Frame, app: &mut App, area: Rect) {
+    let line = Rect { height: 1, ..area };
+    let next = guide::next(app).filter(|_| !app.guide);
+    let waits = next.as_ref().is_some_and(|n| n.1);
+    let told = if let Some(now) = &app.busy {
+        let took = app.began.map(|b| b.elapsed().as_secs()).filter(|s| *s > 0).map(|s| format!("  {s} s")).unwrap_or_default();
+        Some(Line::from(format!(" {} working: {now} ...{took}  {}", spin(app), app.notice)).cyan())
+    } else if let Some(said) = app.notice.strip_prefix("done: ") {
+        // what waits for a person is never hidden by what was just done
+        let rest = next.as_ref().filter(|n| n.1).map(|n| format!("   {}", n.0)).unwrap_or_default();
+        Some(Line::from(vec![Span::from(format!(" {} done: {said}", if app.ascii { "+" } else { "✓" })).green(), Span::from(rest).yellow()]))
     } else if !app.notice.is_empty() {
-        Line::from(format!(" {}", app.notice)).yellow()
-    } else if let Some(now) = &app.busy {
-        Line::from(format!(" working: {now} ...")).cyan()
-    } else if let Some(p) = app.world.problems.first() {
-        Line::from(format!(" record problem: {p}")).red()
-    } else if let Some(next) = panels::next(app) {
-        Line::from(format!(" {next}   (x actions  ? help  q quit)")).yellow()
+        Some(Line::from(format!(" {}", app.notice)).yellow())
     } else {
-        Line::from(" n mission  x actions  a agent's terminal  1-9 screens  up/down select  enter open  ? help  q quit").fg(DIM)
+        app.world.problems.first().map(|p| Line::from(format!(" record problem: {p}")).red())
     };
-    f.render_widget(line, area);
+    let shown = told.is_some();
+    let guidance = next.map(|(n, _)| Line::from(format!(" {n}")).fg(if waits { Color::Yellow } else { Color::Reset }));
+    if area.height == 1 && !shown && !waits {
+        return panels::keys(f, app, line, &here(app));
+    }
+    if let Some(l) = told.or(guidance) {
+        f.render_widget(l, line);
+    }
+    if area.height > 1 {
+        let hints = here(app);
+        panels::keys(f, app, Rect { y: area.y + 1, ..line }, &hints);
+    }
 }
 
-fn help(f: &mut Frame, body: Rect) {
-    let area = body.centered(Constraint::Max(66), Constraint::Max(20));
-    f.render_widget(Clear, area);
-    let rows = [
-        ("1-9, tab", "change screen"),
-        ("n", "write a mission, or the answer the CTO waits for; pasting opens it too"),
-        ("x", "actions: start, stop, retry, interrupt, team, projects"),
-        ("up/down, j/k", "select; scroll the log"),
-        ("enter", "open or change what is selected"),
-        ("a", "open the agent's real terminal in Herdr; detach to come back"),
-        ("m", "motion on or off (also --no-motion)"),
-        ("g", "ASCII drawing on or off (also --ascii)"),
-        ("mouse", "click a tab, an agent or a task; wheel scrolls"),
-        ("q, esc", "leave: the team keeps working"),
+/// The keys that mean something where the person is.
+fn here(app: &App) -> Vec<(&'static str, &'static str, KeyEvent)> {
+    let plain = |c| KeyEvent::new(c, KeyModifiers::NONE);
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let (enter, esc, palette) = (plain(KeyCode::Enter), plain(KeyCode::Esc), ("ctrl+p", "all commands", ctrl('p')));
+    let help = ("?", "help", plain(KeyCode::Char('?')));
+    let quit = ("q", "leave", plain(KeyCode::Char('q')));
+    if app.guide {
+        return vec![("up/down", "choose", plain(KeyCode::Down)), ("enter", "continue", enter), ("esc", "later", esc), help, quit];
+    }
+    let now = app.now().filter(|n| app.tab == 0 && !n.buttons.is_empty());
+    let mut out = match &now {
+        Some(n) if n.field && app.focus == 0 => {
+            let other = if app.kind == crate::control::Purpose::Research { "build instead" } else { "ask a question instead" };
+            return vec![
+                ("ctrl+s", "continue", ctrl('s')),
+                ("tab", "buttons", plain(KeyCode::Tab)),
+                palette,
+                ("F1", "help", plain(KeyCode::F(1))),
+                ("ctrl+r", other, ctrl('r')),
+                ("ctrl+c", "leave", ctrl('c')),
+            ];
+        }
+        Some(n) if n.field => vec![("enter", "press", enter), ("esc", "write", esc)],
+        Some(_) => vec![("enter", "press", enter), ("tab", "next button", plain(KeyCode::Tab))],
+        None if app.tab == 0 => vec![("enter", "details", enter)],
+        None => vec![("esc", "overview", esc)],
+    };
+    match app.tab {
+        0..=2 if !app.world.demo => out.extend([("x", "actions", plain(KeyCode::Char('x'))), ("a", "its terminal", plain(KeyCode::Char('a')))]),
+        TEAM => out.extend([("enter", "change", enter), ("p", "presets", plain(KeyCode::Char('p')))]),
+        SETUP => out.push(("enter", "change", enter)),
+        _ => {}
+    }
+    out.extend([palette, ("1-9", "screens", plain(KeyCode::Tab)), help, quit]);
+    out
+}
+
+/// Only what concerns the screen in front, then what works everywhere.
+fn help(f: &mut Frame, app: &mut App, body: Rect) {
+    let here: &[(&str, &str)] = match app.tab {
+        _ if app.guide => {
+            &[("up/down", "go through the answers"), ("enter", "take the one selected"), ("esc", "leave it for later; nothing is lost"), ("r", "check again")]
+        }
+        0 if app.now().is_some_and(|n| n.field) => &[
+            ("type or paste", "your mission, as long as you need; enter starts a new line"),
+            ("ctrl+s", "see what it will use, then start it"),
+            ("ctrl+r", "ask a technical question instead of building"),
+            ("tab, esc", "from the text to the buttons, and back"),
+            ("ctrl+x", "erase the text"),
+        ],
+        0 => &[("arrows", "select an agent"), ("enter", "its details, or the button selected"), ("a", "its real terminal, in Herdr; detach to come back")],
+        1 => &[("up/down", "select an agent"), ("a", "its real terminal, in Herdr; detach to come back"), ("x", "interrupt or resume its task")],
+        2 => &[("up/down", "select a task"), ("x", "interrupt or resume it")],
+        6 => &[("up/down", "go back in time"), ("end", "the newest")],
+        TEAM => &[("up/down", "select a role or a provider"), ("enter", "change its model or substitutes; sign in"), ("p", "presets: load, or save this team as one")],
+        SETUP => &[("up/down", "select a line"), ("enter", "change it"), ("s", "the guided setup")],
+        _ => &[("esc", "back to the overview")],
+    };
+    let all = [
+        ("ctrl+p", "find any command by its name"),
+        ("n", "write a mission, or the answer the CTO waits for"),
+        ("x", "what can be done now: start, stop, resume, team, projects"),
+        ("1-9", "change screen; esc comes back to the overview"),
+        ("mouse", "click anything; right click shows what can be done with it"),
+        ("m, g", "animations on or off; plain ASCII drawing"),
+        ("q", "leave: the team keeps working"),
     ];
-    let mut lines: Vec<Line> = rows.iter().map(|(k, v)| field(k, *v)).collect();
-    lines.extend(["", "Every action is a `dte` command. N/A: not measured. Only cost is an", "estimate: tokens at the public list price, not a bill."].map(Line::from));
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("help")), area);
+    let mut lines = vec![Line::from("here").bold()];
+    lines.extend(here.iter().map(|(k, v)| field(k, *v)));
+    lines.extend([Line::default(), Line::from("everywhere").bold()]);
+    lines.extend(all.iter().map(|(k, v)| field(k, *v)));
+    lines.extend(
+        ["", "Every action is a `dte` command. N/A: not measured. Costs are tokens at", "the public list price: an estimate, not a bill.   esc closes this"]
+            .map(Line::from),
+    );
+    let area = body.centered(Constraint::Max(78), Constraint::Max(lines.len() as u16 + 2));
+    app.hits.clear();
+    app.hits.push((area, Hit::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))));
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("help").border_style(Style::new().fg(ACCENT))), area);
 }
 
 // ---- overview
@@ -190,7 +274,9 @@ fn stage(f: &mut Frame, app: &mut App, body: Rect) {
     }
     courier(f, app, wire);
     let workers = count - 6;
-    if workers == 0 {
+    if app.now().is_some() {
+        panels::now(f, app, middle);
+    } else if workers == 0 {
         let why = if !app.world.admission.is_empty() {
             format!("no worker admitted: {}", app.world.admission)
         } else {
@@ -314,6 +400,12 @@ fn bar(f: &mut Frame, area: Rect, label: String, ratio: f64, color: Color) {
 
 fn summary(f: &mut Frame, app: &App, area: Rect) {
     let w = &app.world;
+    if let (None, Some(s)) = (&w.mission, &app.setup) {
+        // nothing to report yet: what the first mission will start with
+        let said = |id: &str| crate::control::list(s, "steps").iter().find(|x| x["id"] == id).map(|x| dte_core::json::text(x, "detail")).unwrap_or_default();
+        let lines = [("team", "team"), ("tests", "tests"), ("limit", "budget"), ("trust", "trust")].map(|(name, id)| field(name, said(id)));
+        return f.render_widget(Paragraph::new(lines.to_vec()).block(panel("this project")), area);
+    }
     let block = panel("mission");
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -390,9 +482,28 @@ fn recent(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(panel("latest events")), area);
 }
 
+const SPIN: [&str; 4] = ["◐", "◓", "◑", "◒"];
+
+fn spin(app: &App) -> &'static str {
+    let n = if app.motion { app.frame / 2 % 4 } else { 0 };
+    if app.ascii {
+        ["|", "/", "-", "\\"][n]
+    } else {
+        SPIN[n]
+    }
+}
+
 /// For small terminals: one line for each agent, the same facts, no stage.
 fn compact(f: &mut Frame, app: &mut App, body: Rect) {
-    const SPIN: [&str; 4] = ["◐", "◓", "◑", "◒"];
+    let mut body = body;
+    if let Some(now) = app.now() {
+        // the crew stays when there is room for both
+        let crew = if body.height >= 18 { app.members.len() as u16 } else { 0 };
+        let most = if now.field { body.height - crew } else { 11.min(body.height - crew) };
+        let [rest, place] = Layout::vertical([Constraint::Fill(1), Constraint::Length(most)]).areas(body);
+        panels::now(f, app, place);
+        body = rest;
+    }
     let lines = app.members.len() as u16;
     let [list, rest] = Layout::vertical([Constraint::Length(lines), Constraint::Fill(1)]).areas(body);
     // when they do not all fit, what is working or needs a person comes first
@@ -405,7 +516,7 @@ fn compact(f: &mut Frame, app: &mut App, body: Rect) {
         let area = Rect::new(list.x, list.y + row as u16, list.width, 1);
         let busy = matches!(m.mood, Mood::Work | Mood::Think | Mood::Check);
         let mark = match m.mood {
-            _ if busy && app.motion => ["|", "/", "-", "\\"].get(app.frame / 2 % 4).filter(|_| app.ascii).copied().unwrap_or(SPIN[app.frame / 2 % 4]),
+            _ if busy && app.motion => spin(app),
             Mood::Alert => "!",
             _ if busy => "*",
             _ => "·",
@@ -863,7 +974,7 @@ mod tests {
     fn every_window_draws_at_every_size() {
         use crate::control::{simulated, Job, Modal, Purpose};
         use crate::editor::Editor;
-        for n in 0..5 {
+        for n in 0..6 {
             for (w, h) in [(1, 1), (36, 8), (60, 15), (130, 40)] {
                 let mut app = App::new(demo::world(20.0, 1e6));
                 app.setup = Some(simulated());
@@ -871,10 +982,11 @@ mod tests {
                 let line = Editor::default();
                 app.modal = Some(match n {
                     0 => Modal::Compose(Purpose::Mission),
-                    1 => Modal::Menu { title: "m".into(), items: (0..60).map(|i| (format!("item {i}"), crate::control::Do::Refresh)).collect(), at: 59 },
+                    1 => Modal::Menu { title: "m".into(), items: (0..60).map(|i| (format!("item {i}"), crate::control::Do::Refresh)).collect(), at: 59, find: None },
                     2 => Modal::Confirm { text: "sure".into(), what: crate::control::Do::Job(Job::default()) },
                     3 => Modal::Ask { text: "what".into(), job: None, line },
-                    _ => Modal::Output { title: "o".into(), text: "line\n".repeat(100), scroll: 999 },
+                    4 => Modal::Output { title: "o".into(), text: "line\n".repeat(100), scroll: 999, again: None, at: None },
+                    _ => Modal::Review { at: 0 },
                 });
                 let s = screen(&mut app, w, h);
                 assert!(n != 1 || w < 36 || s.contains("> item 59"), "{s}");
@@ -902,7 +1014,7 @@ mod tests {
             app.frame += 13;
             assert_eq!(before, screen(&mut app, 130, 40));
             assert!(before.is_ascii(), "{before}");
-            assert!(!before.replace("? help", "").contains('?'), "{before}");
+            assert!(!before.replace("? help", "").replace("? press", "").contains('?'), "{before}");
         }
         app.motion = true;
         app.show(0);

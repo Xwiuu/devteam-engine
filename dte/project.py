@@ -2,7 +2,9 @@
 import contextlib, hashlib, json, os, pwd, re
 from dataclasses import dataclass
 from pathlib import Path
+from . import __version__
 from .gitio import git, GitError
+from .store import atomic
 
 
 class ProjectError(Exception): pass
@@ -91,8 +93,18 @@ class Project:
         marker = p.state / "project.json"
         if marker.exists():
             return cls.open(start)
-        marker.write_text(json.dumps({"repo": str(p.repo), "roots": roots}))
+        marker.write_text(json.dumps({"repo": str(p.repo), "roots": roots, "version": __version__}))
         return p
+
+    def version(self):
+        """The version this project was begun with, or last shown to its owner by; "" before 3.1.0rc3, which did not say."""
+        said = json.loads((self.state / "project.json").read_text()).get("version")
+        return said if isinstance(said, str) else ""
+
+    def seen(self):
+        """The owner was told what changed since the version this project comes from."""
+        marker = self.state / "project.json"
+        atomic(marker, {**json.loads(marker.read_text()), "version": __version__})
 
     @classmethod
     def open(cls, start, ending=False):

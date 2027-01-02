@@ -18,11 +18,11 @@ Missions have run on one Fedora host only. If you try another distribution, a [r
 
 ## From the release
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz.sha256
-sha256sum -c dte-3.1.0rc2.tar.gz.sha256
-tar xzf dte-3.1.0rc2.tar.gz
-./dte-3.1.0rc2/install.sh
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz.sha256
+sha256sum -c dte-3.1.0rc3.tar.gz.sha256
+tar xzf dte-3.1.0rc3.tar.gz
+./dte-3.1.0rc3/install.sh
 dte login
 dte doctor
 ```

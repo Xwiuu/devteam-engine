@@ -18,29 +18,29 @@ frase. A equipe especifica, planeja, programa e revisa. Depois o controlador, qu
 exato antes que qualquer coisa conte. Quem decide o merge é você.
 
 > [!WARNING]
-> **A 3.1.0rc2 é experimental.** Ela corrige o que a única missão real da rc1, pequena, revelou, e foi testada só com agentes simulados.
+> **A 3.1.0rc3 é experimental.** Nela o Command Center guia você desde a primeira tela. Foi testada só com agentes simulados: nenhuma missão real rodou com ela.
 > Naquela missão, Claude e Codex trabalharam com modelos reais, e o operador precisou intervir uma vez. A entrega autônoma não está qualificada.
 > Veja [o que está provado, simulado e pendente](docs/guide/limitations.md) (em inglês).
 
-![O Command Center: CTO, Principal Engineer, quatro desenvolvedores e os portões, com estado, modelo, contexto e custo](docs/assets/demo.gif)
+![O Command Center: de uma pasta vazia à primeira missão, uma pergunta por vez; depois, CTO, Principal Engineer, quatro desenvolvedores e os portões em atividade](docs/assets/demo.gif)
 
-*O Command Center, gravado de `dte tui --demo` e mostrado no dobro da velocidade. A missão e os números são simulados, como toda tela informa.*
+*O Command Center no dobro da velocidade. Primeiro, o programa real numa pasta vazia, com substitutos do Claude e do Herdr. Depois, `dte tui --demo`: essa missão e os números são simulados, como as telas informam.*
 
 ## Começo rápido
 
 **Só para ver.** No Linux x86-64, a demonstração não pede instalação, conta nem modelo:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz.sha256
-sha256sum -c dte-3.1.0rc2.tar.gz.sha256 && tar xzf dte-3.1.0rc2.tar.gz
-./dte-3.1.0rc2/bin/dte-tui --demo        # q sai
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz.sha256
+sha256sum -c dte-3.1.0rc3.tar.gz.sha256 && tar xzf dte-3.1.0rc3.tar.gz
+./dte-3.1.0rc3/bin/dte-tui --demo        # q sai
 ```
 
 **Para instalar.** Sem root e sem pacotes Python:
 
 ```sh
-./dte-3.1.0rc2/install.sh                # copia para ~/.local
+./dte-3.1.0rc3/install.sh                # copia para ~/.local
 dte login                                 # abre o navegador; o token fica na memória
 dte doctor                                # diz o que falta
 ```
@@ -59,8 +59,9 @@ mkdir meu-app && cd meu-app               # ou entre num repositório que você 
 dte tui
 ```
 
-O Command Center leva você passo a passo: criar ou escolher o projeto, os testes, a confiança, o login, a equipe e um limite de gasto.
-Depois aperte `n`, escreva ou cole o que você quer, e `Ctrl+S` envia. Se o CTO tiver uma pergunta, ela aparece ali e você responde ali.
+O Command Center faz uma pergunta por vez: criar ou escolher o projeto, os testes, a confiança, o login, a equipe (Economy, Balanced, Maximum quality ou a sua) e um limite de gasto.
+Depois pergunta o que construir, e mostra a equipe, o limite e os riscos antes de começar. `Ctrl+P` encontra todos os comandos.
+Escreva ou cole ali o que você quer, tecle `Ctrl+S` para ver o que vai começar, e `Enter` inicia. Se o CTO tiver uma pergunta, ela aparece ali e você responde ali.
 
 <details><summary>O mesmo com comandos</summary>
 
@@ -146,7 +147,7 @@ dte policy set api_model haiku            # só esta família; depois use `dte r
 dte policy set memory_max_mib 4096        # por agente; também há limite de processos
 ```
 
-As políticas valem a partir do próximo `dte start`: se o controlador estiver rodando, use `dte stop` antes. O mesmo vale para `--model`.
+Os três tetos (`api_max_*`) valem também para a equipe em andamento, na próxima volta do controlador. As outras políticas valem a partir do próximo `dte start`: se o controlador estiver rodando, use `dte stop` antes. O mesmo vale para `--model`.
 
 ## Sua equipe, seus provedores
 
@@ -174,7 +175,8 @@ Uma execução por versão. As linhas da 3.0 são a mesma tarefa em Rust, com um
 | 3.0.0rc9 | não | 113/113 | o código estava pronto; a decisão final ficou esperando para sempre numa pergunta de permissão |
 | 3.0.0rc10 | não rodou | não rodaram | essa pergunta agora é recusada, como mostrado com o Claude Code real e um modelo falso |
 | 3.1.0rc1 | não | não havia | outra tarefa, bem menor, em Python, com Claude (Opus, Sonnet) e Codex: aprovada em 7 min, com US$ 0,49 de Claude. A primeira decisão final foi cortada por um teto de custo, e o operador trocou o modelo |
-| **3.1.0rc2** | **não rodou** | não rodaram | corrige o que aquela missão revelou; só agentes simulados |
+| **3.1.0rc3** | **não rodou** | não rodaram | início guiado; só agentes simulados |
+| 3.1.0rc2 | não rodou | não rodaram | corrige o que aquela missão revelou; só agentes simulados |
 
 Contra o Claude Code sozinho, numa única tarefa, a rc6 custou 15% menos a preço de tabela, levou 2,7 vezes mais tempo e não mostrou qualidade melhor.
 

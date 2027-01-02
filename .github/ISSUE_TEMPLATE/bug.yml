@@ -15,7 +15,7 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Version, description: The output of `dte --version`, placeholder: dte 3.1.0rc2 }
+    attributes: { label: Version, description: The output of `dte --version`, placeholder: dte 3.1.0rc3 }
     validations: { required: true }
   - type: input
     id: system

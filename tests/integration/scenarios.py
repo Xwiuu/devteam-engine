@@ -173,7 +173,7 @@ def command_center_shows_the_live_team_and_opens_its_terminals():
     before, agents = {**role_pids(), "w-T1": agent("w-T1")}, look("agents")
     shown = {t: next(l for l in agents.split("\n") if f"DEV {t} " in l) for t in ("T1", "T2", "T3")}
     working = all("working" in l and "0.0" not in l for l in shown.values())
-    usage = "at work, ceiling 3" in look("metrics") and "controller running" in agents and "DEMO" not in agents
+    usage = "at work, ceiling 3" in look("metrics") and "team ready" in agents and "DEMO" not in agents
     tmux = lambda *a: sh("tmux", "-L", "c", *a, check=False)
     screen = lambda: tmux("capture-pane", "-p", "-t", "c")
     tmux("new-session", "-d", "-s", "c", "-x", "170", "-y", "45", f"cd {REPO} && PYTHONPATH={PKG} python3 -m dte tui")
@@ -608,32 +608,33 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
          f"cd {repo} && PATH={ENV['PATH']} PYTHONPATH={PKG} DTE_CLAUDE_BIN={ENV['DTE_CLAUDE_BIN']} DTE_CLAUDE_TOKEN_FILE={token} python3 -m dte tui")
     try:
         assert until(lambda: "is not a Git repository" in screen(), 20), screen()
-        press("Enter", then="Trust this repository"); press("Enter", then="are you sure?")
-        assert str(repo) in screen(), screen()                # which folder, before the answer
-        press("y", then=f"agents may run the code of {repo}")
+        press("Enter", then="systemd cannot limit")           # what `dte start` would refuse for is said here
         # lab only: this container has no systemd, and the fakes live outside the sandbox
         for rule in (("set", "memory_max_mib", "0"), ("set", "tasks_max", "0"), ("allow-write", str(FAKE)), ("allow-read", str(HOME / "bin")), ("allow-read", str(PKG / "tests"))):
             dte("policy", *rule, cwd=repo)
-        press("Enter", then="Another command")
+        press("r", then="Do you trust this folder?"); time.sleep(1); press("Enter", then="please confirm")
+        assert str(repo) in screen(), screen()                # which folder, before the answer
+        press("y", then="Which language will this project use?"); time.sleep(1)
         for _ in range(("python", "node").index(language)):
             tmux("send-keys", "-t", "e", "Down")
-        press("Enter", then="setup: ready for a mission")
+        press("Enter", then="How should your team work?"); time.sleep(1)
         # the team: DEVELOPERS becomes codex
-        press("8", then="providers"); tmux("send-keys", "-t", "e", "Down", "Down", "Down"); press("Enter", then="Choose provider and model")
-        press("Enter", then="first choice")
+        tmux("send-keys", "-t", "e", "Down", "Down"); press("Enter", then="providers"); tmux("send-keys", "-t", "e", "Down", "Down", "Down"); press("Enter", then="Choose provider and model")
+        time.sleep(1); press("Enter", then="first choice"); time.sleep(1)
         for _ in range(12):
             if any("> codex" in l for l in screen().split("\n")):
                 break
             tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
-        press("Enter", then="developers           codex")
+        press("Enter", then="the agents can read its login"); press("y", then="developers           codex")
         words = "\n".join(f"{n}. the library adds numbers, requirement {n}" for n in range(400))
         (HOME / "words").write_text(words)
-        press("n", then="new mission"); tmux("load-buffer", str(HOME / "words")); tmux("paste-buffer", "-p", "-t", "e")
+        press("n", then="What are we building today?"); tmux("load-buffer", str(HOME / "words")); tmux("paste-buffer", "-p", "-t", "e")
         assert until(lambda: f"{len(words)} of 60000" in screen(), 20), screen()
-        press("C-s", then="needs an answer", seconds=90)
+        press("C-s", then="No spending limit"); assert "cannot measure or limit" in screen(), screen(); time.sleep(1)     # it reads the project once more
+        press("Enter", then="needs an answer", seconds=90)
         project = Project.open(repo)
         read = lambda: json.loads((project.state / "mission.json").read_text())
-        press("n", then="Which numbers?"); tmux("send-keys", "-t", "e", "-l", "All of them"); press("C-s", then="EXECUTING", seconds=90)
+        press("n", then="the CTO asks"); tmux("send-keys", "-t", "e", "-l", "All of them"); press("C-s", then="EXECUTING", seconds=90)
         seen = set()
         ended = until(lambda: seen.update(w for w in ("codex/", "claude/") if w in screen()) or read()["phase"] in ("DONE", "BLOCKED"), 200)
         m, ledger = read(), Store(project.state).load()
@@ -646,7 +647,7 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
             if any("> Stop the team" in l for l in screen().split("\n")):
                 break
             tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
-        press("Enter", then="are you sure?"); press("y", then="controller stopped", seconds=90)
+        press("Enter", then="please confirm"); press("y", then="team not running", seconds=90)
         until(lambda: "working: stop the team" not in screen(), 30)
         left = [p.pid for p in procs.snapshot().owned(project.id)]
         leaked = [str(f) for d in (repo, project.state) for f in d.rglob("*") if f.is_file() and not f.is_symlink() and TOKEN.encode() in f.read_bytes()]

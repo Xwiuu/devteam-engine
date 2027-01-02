@@ -6,11 +6,12 @@ mod crew;
 mod demo;
 mod editor;
 mod fmt;
+mod guide;
 mod panels;
 mod sprites;
 mod view;
 
-use app::{Act, App, SETUP, TABS};
+use app::{Act, App, TABS};
 use control::News;
 use dte_core::json::{self, clean};
 use dte_core::world::{self, Reader, World};
@@ -132,8 +133,7 @@ fn run(o: Options) -> io::Result<()> {
         app.setup = Some(control::simulated());
     } else if let Some(repo) = o.repo.as_ref().filter(|_| o.once) {
         app.learn(control::setup(repo).map_err(io::Error::other)?);
-    } else if o.state.is_none() {
-        app.tab = SETUP;
+        app.guide &= o.tab == 0;
     }
     app.color = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     if o.once {
@@ -257,14 +257,18 @@ fn looped(screen: &mut Screen, app: &mut App, o: &Options) -> io::Result<Option<
                 }
                 News::Setup(_, Err(e)) => {
                     app.stale = false;
-                    app.notice = format!("setup could not be read: {}", clean(&e));
+                    app.trouble = clean(&e).trim().to_string();
+                    app.notice = format!("the project could not be read: {}", app.trouble);
                 }
                 News::Done(job, ok, said) => {
-                    if let Act::Open(path) = app.done(&job, ok, said) {
-                        return Ok(Some(path));
-                    }
+                    let next = app.done(&job, ok, said);
                     latest = refresh(app);
                     app.stale = true; // the next choice is built from what this one changed
+                    match next {
+                        Act::Open(path) => return Ok(Some(path)),
+                        Act::Run(job) => begin(app, job, &tell),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -286,11 +290,23 @@ fn looped(screen: &mut Screen, app: &mut App, o: &Options) -> io::Result<Option<
                 Act::Open(path) if app.busy.is_none() => return Ok(Some(path)),
                 Act::Open(_) => app.notice = "a command is still at work here".into(),
                 Act::Attach(unit) => attach(screen, app, &unit),
-                Act::Refresh => latest = refresh(app),
+                Act::Refresh => {
+                    latest = refresh(app);
+                    app.stale = app.repo.is_some();
+                }
                 Act::Run(job) => {
                     let Some(repo) = app.repo.clone() else { continue };
                     if job.terminal {
-                        let status = screen.lend(|| control::command(&repo, &job.args).status());
+                        let status = screen.lend(|| {
+                            let status = control::command(&repo, &job.args).status();
+                            // 130, or a signal: the person stopped it, and knows why
+                            if !status.as_ref().is_ok_and(|s| matches!(s.code(), Some(0 | 130) | None)) {
+                                // what it said is on this terminal, and would be gone with it
+                                eprint!("\nIt did not work: the reason is above. Press Enter to go back to the Command Center. ");
+                                let _ = io::stdin().read_line(&mut String::new());
+                            }
+                            status
+                        });
                         let (ok, said) = match status {
                             Ok(s) => (s.success(), if s.success() { String::new() } else { format!("it ended with {s}") }),
                             Err(e) => (false, format!("dte did not start: {e}")),
@@ -299,8 +315,7 @@ fn looped(screen: &mut Screen, app: &mut App, o: &Options) -> io::Result<Option<
                         latest = refresh(app);
                         app.stale = true;
                     } else {
-                        app.busy = Some(job.label.clone());
-                        control::start(&repo, job, &tell);
+                        begin(app, job, &tell);
                     }
                 }
                 Act::None => {}
@@ -308,6 +323,13 @@ fn looped(screen: &mut Screen, app: &mut App, o: &Options) -> io::Result<Option<
             screen.terminal.draw(|f| view::draw(f, app))?;
         }
         app.frame = app.frame.wrapping_add(1);
+    }
+}
+
+fn begin(app: &mut App, job: control::Job, tell: &mpsc::Sender<News>) {
+    if let Some(repo) = app.repo.clone() {
+        app.begin(&job.label);
+        control::start(&repo, job, tell);
     }
 }
 

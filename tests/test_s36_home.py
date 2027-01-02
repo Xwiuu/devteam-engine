@@ -1,5 +1,5 @@
 """A HOME that is itself a Git repository is never the project, whatever door is used; a folder inside it can be one of its own."""
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 import pytest
 from dte import bootstrap, policy, project, setup, team
@@ -66,6 +66,7 @@ def test_a_project_an_earlier_version_registered_there_cannot_start_and_can_be_s
     for args in (("start",), ("_serve",), ("run", "do it"), ("status",)):
         code, out = dte(home, *args)
         assert code == 1 and "never a DTE project" in out
+    assert {s["id"]: s for s in setup.steps(home)[1]}["repository"]["actions"][0]["warn"]      # never with one key
     assert dte(home, "stop")[0] == 0
     assert dte(home, "trust", "--revoke")[0] == 0 and not policy.load(p.state)["trusted"]
     with pytest.raises(ValueError, match="HOME"):
@@ -102,11 +103,11 @@ def test_the_screen_shows_the_folder_before_trust_and_leaves_home_alone(home, tm
     for name in ("claude", "herdr"):
         (tmp_path / "bin" / name).write_text("#!/bin/sh\necho 1.0\n"); (tmp_path / "bin" / name).chmod(0o755)
     s = screen("--repo", new, env={"DTE_COMMAND": json.dumps([sys.executable, "-P", "-m", "dte"]), "PYTHONPATH": str(ROOT), "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
-    s.until("->"); s.send("\r"); s.until("sure?"); s.send("y")
-    s.until("Trust", 20); s.send("\r")
-    shown = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[^\x21-\x7e]", "", s.until("no", 10).decode(errors="replace"))      # without moves, frames and wrapping
+    s.until("Create the project here"); s.send("\r"); s.until("confirm"); s.send("y")
+    s.until("Trust this repository", 20); time.sleep(1.5); s.send("\r")
+    shown = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[^\x21-\x7e]", "", s.until("go back", 10).decode(errors="replace"))      # without moves, frames and wrapping
     assert str(new) in shown and "confined" in shown
-    s.send("y"); s.until("Tests", 20)
+    s.send("y"); s.until("Which language", 20)
     assert policy.load(Project.open(new).state)["trusted"]["repo"] == str(new) and print_of(home) == before
 
 

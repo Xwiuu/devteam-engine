@@ -3,7 +3,8 @@
 | Area | State | Basis |
 |---|---|---|
 | 2.0 engine: plan, parallel work, gates, review, final decision | One real mission completed end to end with a small model (Haiku), two workers | recorded run, 2.0.0rc1 |
-| **3.1.0rc2, this version** | rc1 with the faults found by its real mission fixed. **No real mission has run with it** | `tests/test_s36_home.py` |
+| **3.1.0rc3, this version** | rc2 with a guided Command Center. Five first-time situations reach a first mission, or resume one, from the screen alone, with stand-in programs. **No real mission has run with it, and no person outside the project has tried it** | `tests/test_s37_guide.py`, recorded runs |
+| 3.1.0rc2 | rc1 with the faults found by its real mission fixed. No real mission ran with it | `tests/test_s36_home.py` |
 | 3.1.0rc1, one small real mission | In Python, through the Command Center: specification by Claude Opus, code by Codex, final decision by Claude Sonnet, `GO` in 7 minutes, US$ 0.49 of Claude counted by the broker. **Not by itself**: a cost cap cut the first final decision, and the operator changed the model. Not shown: Opus deciding, Sonnet as Principal Engineer or reviewer, a substitute taking over with real models | recorded run |
 | 3.1 flow | From an empty folder to a delivery candidate through the Command Center, in Python and in Node, and a provider replaced in the middle of a task: all with simulated agents | `tests/integration`, parts 1 to 8 |
 | Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried | `tests/test_s33_providers.py`, [Providers](providers.md) |
@@ -27,7 +28,7 @@
 | Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
 | GitHub: CI, pull requests, releases | CI runs on GitHub: unit tests, Rust checks, licences and advisories. The integration suite runs only on the maintainer's machine. `dte issue` and `dte release` opened issues and a pull request in a test repository; their merge, tag and release steps never ran | |
 | Platforms | Linux x86-64, one Fedora host | |
-| External security audit | None. Two reviews by separate agent sessions before 3.1.0rc1 and one before rc2; their findings are in the changes | |
+| External security audit | None. Reviews by separate agent sessions: two before 3.1.0rc1, one before rc2, one in two passes before rc3; their findings are in the changes | |
 
 **Herdr's first run.** The first time you open an agent's terminal, Herdr greets you and then offers to install integrations for every coding agent it finds.
 Leave that screen with Esc. Installing changes the settings of those agents in your home directory, and DTE refuses to start while the Claude one is

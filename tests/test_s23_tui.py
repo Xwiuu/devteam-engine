@@ -1,6 +1,6 @@
 """The Command Center in a real pseudo-terminal: keys, mouse, resizing, the trip to Herdr and back, and leaving the
 terminal as it was. Herdr is a stand-in script here."""
-import fcntl, json, os, pty, select, signal, struct, subprocess, termios, time
+import fcntl, json, os, pty, re, select, signal, struct, subprocess, termios, time
 from pathlib import Path
 import pytest
 from dte import procs
@@ -26,7 +26,9 @@ class Screen:
     def until(self, text, limit=10):
         """Reads until `text` arrives; returns what came since the last call."""
         start, end = len(self.seen), time.monotonic() + limit
-        while text.encode() not in self.seen[start:]:
+        # a screen is drawn by its differences: a space that was already there is a move of the cursor
+        bare = lambda b: re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\s", b"", b)
+        while text.encode() not in self.seen[start:] and (b"\x1b" in text.encode() or bare(text.encode()) not in bare(self.seen[start:])):
             assert time.monotonic() < end, f"no {text!r} in {self.seen[start:][-3000:]!r}"
             if select.select([self.master], [], [], 0.1)[0]:
                 self.seen += os.read(self.master, 65536)
@@ -57,7 +59,7 @@ def test_keys_mouse_resize_and_a_clean_exit(screen):
     s = screen("--demo")
     s.until("DEMO")
     s.send("4"); s.until("list price")
-    s.send("?"); s.until("change screen")
+    s.send("?"); s.until("everywhere")
     s.send(b"\x1b"); time.sleep(.3)
     assert s.p.poll() is None                                   # escape closed the help, not the program
     s.send(b"\x1b[<0;50;2M"); s.until("research and memory")    # a click on the fifth tab
@@ -82,9 +84,9 @@ case "$1" in pane) echo '{{"result":{{"panes":[{{"label":"CTO","pane_id":"w1:p1"
 """)
     fake.chmod(0o755)
     s = screen("--state", state, env={"PATH": f"{fake.parent}:{os.environ['PATH']}"})
-    s.until("controller running")
+    s.until("team ready")
     s.send("j"); s.send("a"); s.until("HERDR-HERE")
-    s.send("\n"); s.until("controller running")
+    s.send("\n"); s.until("team ready")
     s.send("j"); s.send("a"); s.until("DEVOPS has no terminal open now")          # never someone else's instead
     s.send("q"); assert s.p.wait(5) == 0
     assert (tmp_path / "asked").read_text().splitlines() == [
@@ -93,7 +95,7 @@ case "$1" in pane) echo '{{"result":{{"panes":[{{"label":"CTO","pane_id":"w1:p1"
 
 
 def test_a_stopped_project_and_a_demo_open_no_terminal(screen, tmp_path):
-    s = screen("--state", tmp_path); s.until("controller stopped"); s.send("a"); s.until("dte start")
+    s = screen("--state", tmp_path); s.until("team not running"); s.send("a"); s.until("its terminals open when it starts")
     s = screen("--demo"); s.until("DEMO"); s.send("a"); s.until("simulation")
 
 

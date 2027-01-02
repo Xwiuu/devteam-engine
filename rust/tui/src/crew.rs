@@ -35,7 +35,7 @@ impl Mood {
             Mood::Wait => "waiting",
             Mood::Alert => "attention",
             Mood::Happy => "done",
-            Mood::Off => "off",
+            Mood::Off => "off duty",
         }
     }
 }
@@ -68,7 +68,7 @@ fn worker(t: &Task, w: &World) -> (Mood, String) {
         return (Mood::Happy, "integrated".into());
     }
     if w.controller.is_none() {
-        return (Mood::Off, "controller stopped; work kept".into());
+        return (Mood::Off, "work is kept".into());
     }
     if !t.attention.is_empty() {
         return (Mood::Alert, t.attention.clone());
@@ -96,12 +96,16 @@ fn worker(t: &Task, w: &World) -> (Mood, String) {
 
 fn role(name: &str, w: &World) -> (Mood, String) {
     let Some(m) = &w.mission else {
-        return if w.controller.is_some() { (Mood::Idle, "waiting for a mission".into()) } else { (Mood::Off, "controller stopped".into()) };
+        return match (w.controller, w.tasks.is_empty()) {
+            (Some(_), _) => (Mood::Idle, "waiting for a mission".into()),
+            (None, true) => (Mood::Idle, "ready for you".into()), // a team that was never needed is asleep, not broken
+            (None, false) => (Mood::Off, "work is kept".into()),
+        };
     };
     let phase = m.phase.as_str();
     let ended = matches!(phase, "DONE" | "BLOCKED");
     if w.controller.is_none() && !ended {
-        return (Mood::Off, "controller stopped".into());
+        return (Mood::Off, "work is kept".into());
     }
     let resting = if w.controller.is_some() { Mood::Idle } else { Mood::Off };
     match name {

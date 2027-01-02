@@ -12,7 +12,17 @@ MODEL = re.compile(r"[A-Za-z0-9][\w./:@\[\]-]{0,99}")
 MAX_FALLBACKS = 3
 _claude = lambda model: {"provider": "claude", "model": model, "fallback": []}
 _one = lambda provider, *fallback: {"provider": provider, "model": None, "fallback": [{"provider": f, "model": None} for f in fallback]}
+_team = lambda lead, rest, coder: {r: _claude(lead if r == "CTO" else coder if r == "DEVELOPERS" else rest) for r in ROLES}
+# the three a person is offered first; Claude only, because it is the one provider whose cost DTE can measure and stop
+QUICK = {
+    "economy": ("Economy", "The smallest model writes, a middle one plans and decides. For small, well described work."),
+    "balanced": ("Balanced", "The strong model decides, a middle one plans and writes. For most projects."),
+    "maximum-quality": ("Maximum quality", "The strong model in every role. For hard or delicate work, and the most expensive."),
+}
 BUILTIN = {
+    "economy": _team("sonnet", "sonnet", "haiku"),
+    "balanced": _team("opus", "sonnet", "sonnet"),
+    "maximum-quality": _team("opus", "opus", "opus"),
     "claude": {r: _claude("opus" if r == "CTO" else "sonnet") for r in ROLES},
     "multi-provider": {"CTO": _claude("opus"), "PRINCIPAL_ENGINEER": _claude("sonnet"), "REVIEWER": _claude("sonnet"), "RESEARCH_LEAD": _claude("sonnet"),
                        "DEVELOPERS": _one("agy", "codex"), "DEVOPS": _one("kimi"), "QA": _one("codex"), "SECURITY": _one("agy"), "RELEASE": _one("codex")},
@@ -117,11 +127,16 @@ def _presets(state):
     return Path(state).parent / "presets.json"          # beside the projects: shared by them
 
 
-def presets(state):
+def _own(state):
     try:
-        return {**BUILTIN, **json.loads(_presets(state).read_text())}
+        return json.loads(_presets(state).read_text())
     except FileNotFoundError:
-        return dict(BUILTIN)
+        return {}
+
+
+def presets(state):
+    """The built-in ones, and the owner's: one they saved before a built-in had its name stays theirs."""
+    return {**BUILTIN, **_own(state)}
 
 
 def keep(state, name):
@@ -129,10 +144,9 @@ def keep(state, name):
         raise Wrong(f"{name!r} cannot name a preset")
     if not (now := load(state)):
         raise Wrong("no team set to keep")
-    own = {k: v for k, v in presets(state).items() if k not in BUILTIN}
     # an accepted risk belongs to the project it was accepted in
     bare = {r: {**e, "fallback": [{k: f[k] for k in ("provider", "model")} for f in e["fallback"]]} for r, e in now.items()}
-    atomic(_presets(state), {**own, name: bare})
+    atomic(_presets(state), {**_own(state), name: bare})
 
 
 def apply(state, name):

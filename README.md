@@ -18,29 +18,29 @@ specifies, plans, builds and reviews it. Then the controller, which is a program
 before any of it counts. You decide what gets merged.
 
 > [!WARNING]
-> **3.1.0rc2 is experimental.** It fixes what the one small real mission of rc1 found, and was itself tested with simulated agents only.
+> **3.1.0rc3 is experimental.** It makes the Command Center guide you from the first screen, and was tested with simulated agents only: no real mission has run with it.
 > In that mission Claude and Codex worked with real models, and the operator had to step in once. Autonomous delivery is not qualified.
 > See [what is proven, simulated and pending](docs/guide/limitations.md).
 
-![The Command Center: a CTO, a Principal Engineer, four developers and the gates, with their state, model, context and cost](docs/assets/demo.gif)
+![The Command Center: from an empty folder to a first mission, one question at a time; then a CTO, a Principal Engineer, four developers and the gates at work](docs/assets/demo.gif)
 
-*The Command Center, recorded from `dte tui --demo` and played at twice its speed. The mission and its figures are simulated, as every screen says.*
+*The Command Center at twice its speed. First, the real program in an empty folder, with stand-ins for Claude and Herdr. Then `dte tui --demo`: that mission and its figures are simulated, as its screens say.*
 
 ## Quick start
 
 **Just look.** On Linux x86-64 the demo needs no install, no account and no model:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc2/dte-3.1.0rc2.tar.gz.sha256
-sha256sum -c dte-3.1.0rc2.tar.gz.sha256 && tar xzf dte-3.1.0rc2.tar.gz
-./dte-3.1.0rc2/bin/dte-tui --demo        # q quits
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz.sha256
+sha256sum -c dte-3.1.0rc3.tar.gz.sha256 && tar xzf dte-3.1.0rc3.tar.gz
+./dte-3.1.0rc3/bin/dte-tui --demo        # q quits
 ```
 
 **Install it.** No root, no Python packages:
 
 ```sh
-./dte-3.1.0rc2/install.sh                # copies into ~/.local
+./dte-3.1.0rc3/install.sh                # copies into ~/.local
 dte login                                 # opens the browser; the token stays in memory
 dte doctor                                # says what is missing
 ```
@@ -59,8 +59,9 @@ mkdir my-app && cd my-app                 # or go to a repository you have
 dte tui
 ```
 
-The Command Center takes you through it, one step at a time: create or choose the project, its tests, trust, sign-in, the team and a spending limit.
-Then press `n`, write or paste what you want, and `Ctrl+S` sends it. If the CTO has a question, it appears there and you answer there.
+The Command Center asks one question at a time: create or choose the project, its tests, trust, sign-in, the team (Economy, Balanced, Maximum quality or your own) and a spending limit.
+Then it asks what to build, and shows the team, the limit and the risks before anything starts. `Ctrl+P` finds every command.
+Write or paste what you want there, press `Ctrl+S` to look at what is about to start, and `Enter` starts it. If the CTO has a question, it appears there and you answer there.
 
 <details><summary>The same with commands</summary>
 
@@ -146,7 +147,7 @@ dte policy set api_model haiku            # only this family; then use `dte run 
 dte policy set memory_max_mib 4096        # per agent; there is a process limit too
 ```
 
-Policies apply from the next `dte start`: if the controller is running, `dte stop` first. The same goes for `--model`.
+The three ceilings (`api_max_*`) apply to a running team too, at its next pass. Other policies apply from the next `dte start`: if the controller is running, `dte stop` first. The same goes for `--model`.
 
 ## Your team, your providers
 
@@ -174,7 +175,8 @@ One run each. The 3.0 rows are the same Rust task with a small model (Haiku). Si
 | 3.0.0rc9 | no | 113/113 | the code was done; the final decision waited for ever at a permission question |
 | 3.0.0rc10 | not run | not run | that question is now refused, shown with the real Claude Code and a fake model |
 | 3.1.0rc1 | no | none existed | another, much smaller task in Python, with Claude (Opus, Sonnet) and Codex: approved after 7 min, for US$ 0.49 of Claude. The first final decision was cut by a cost cap, and the operator changed the model |
-| **3.1.0rc2** | **not run** | not run | fixes what that mission found; simulated agents only |
+| **3.1.0rc3** | **not run** | not run | guided start; simulated agents only |
+| 3.1.0rc2 | not run | not run | fixes what that mission found; simulated agents only |
 
 Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.7 times as long and showed no better quality.
 

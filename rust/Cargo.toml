@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core", "tui"]
 
 [workspace.package]
-version = "3.1.0-rc.2"
+version = "3.1.0-rc.3"
 edition = "2021"
 rust-version = "1.88"
 publish = false

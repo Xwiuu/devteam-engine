@@ -21,6 +21,12 @@ pub struct Job {
     pub draft: Option<Purpose>,
     /// What was asked and typed, to ask again when it is refused.
     pub asked: Option<(String, String)>,
+    /// A second question, and the option its answer is given with.
+    pub more: Option<(String, String)>,
+    /// What follows when it succeeds.
+    pub then: Option<Box<Job>>,
+    /// Where to begin again when a pair of questions was refused.
+    pub restart: Option<Box<Do>>,
 }
 
 impl Job {
@@ -56,6 +62,18 @@ pub enum Do {
     Attach,
     Show(usize),
     Refresh,
+    /// Open the guided setup; leave one of its questions for later; choose the roles one by one.
+    Guide,
+    Skip,
+    Custom,
+    /// Show what a mission would start with; send it; go back to its text.
+    Review,
+    Send,
+    Edit,
+    /// As if this key was pressed.
+    Press(char),
+    Say(String, String),
+    Close,
     /// Leave, or go to another folder, although text that was never sent is lost.
     Quit,
     Leave(PathBuf),
@@ -63,10 +81,53 @@ pub enum Do {
 
 pub enum Modal {
     Compose(Purpose),
-    Menu { title: String, items: Vec<(String, Do)>, at: usize },
-    Confirm { text: String, what: Do },
-    Ask { text: String, job: Option<Job>, line: Editor },
-    Output { title: String, text: String, scroll: u16 },
+    /// With `find` it is the command palette: what is typed narrows it.
+    Menu {
+        title: String,
+        items: Vec<(String, Do)>,
+        at: usize,
+        find: Option<String>,
+    },
+    Review {
+        at: usize,
+    },
+    Confirm {
+        text: String,
+        what: Do,
+    },
+    Ask {
+        text: String,
+        job: Option<Job>,
+        line: Editor,
+    },
+    /// `again`: what may be tried once more. `at`: the button chosen, if any was.
+    Output {
+        title: String,
+        text: String,
+        scroll: u16,
+        again: Option<Do>,
+        at: Option<usize>,
+    },
+}
+
+/// The items a palette shows for what was typed: every word has to be there.
+pub fn found<'a>(items: &'a [(String, Do)], find: Option<&str>) -> Vec<&'a (String, Do)> {
+    let words: Vec<String> = find.unwrap_or("").to_lowercase().split_whitespace().map(str::to_string).collect();
+    items.iter().filter(|(label, _)| words.iter().all(|w| label.to_lowercase().contains(w))).collect()
+}
+
+/// What an item of a menu does, in the words of the command line.
+pub fn tip(what: &Do) -> String {
+    match what {
+        Do::Job(j) => format!("runs: dte {}", j.args.join(" ")),
+        Do::Confirm(_, j) => format!("asks first, then runs: dte {}", j.args.join(" ")),
+        Do::Ask(_, j) => format!("asks for a text, then runs: dte {} ...", j.args.join(" ")),
+        Do::NewProject => "asks for a folder, then runs: dte new ...".into(),
+        Do::Open(_) => "opens it here; the team of this project keeps working".into(),
+        Do::Menu(..) => "shows the choices".into(),
+        Do::Attach => "opens the agent's own screen in Herdr".into(),
+        _ => String::new(),
+    }
 }
 
 pub enum News {
@@ -111,6 +172,14 @@ fn lines(raw: &str) -> String {
     raw.trim().lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 
+/// A defect of DTE itself ends in Python's own words: what happened comes first, in one sentence, and the rest is for a report.
+fn plain(said: &str) -> String {
+    match said.lines().last().filter(|_| said.starts_with("Traceback ")) {
+        Some(last) => format!("DTE met a problem it did not expect: {last}\nIf trying again does not help, this is what to report:\n\n{said}"),
+        None => said.strip_prefix("dte: ").unwrap_or(said).to_string(),
+    }
+}
+
 pub fn ask_setup(repo: &Path, number: u64, tell: &mpsc::Sender<News>) {
     let (repo, tell) = (repo.to_path_buf(), tell.clone());
     std::thread::spawn(move || tell.send(News::Setup(number, setup(&repo))));
@@ -120,7 +189,7 @@ pub fn start(repo: &Path, job: Job, tell: &mpsc::Sender<News>) {
     let (repo, tell) = (repo.to_path_buf(), tell.clone());
     std::thread::spawn(move || {
         let (ok, said) = match output(&repo, &job.args, job.input.as_deref()) {
-            Ok((ok, out, err)) => (ok, lines(&if ok || err.trim().is_empty() { format!("{out}\n{err}") } else { err })),
+            Ok((ok, out, err)) => (ok, plain(&lines(&if ok || err.trim().is_empty() { format!("{out}\n{err}") } else { err }))),
             Err(e) => (false, e),
         };
         tell.send(News::Done(Box::new(job), ok, said))
@@ -137,7 +206,8 @@ pub fn offers(step: &Value) -> Vec<(String, Do)> {
         .iter()
         .map(|a| {
             let label = text(a, "label");
-            let job = Job { terminal: a["terminal"] == true, args: strings(a, "args"), ..Job::new(&label, &[]) };
+            let more = (!text(a, "then").is_empty()).then(|| (text(a, "flag"), text(a, "then")));
+            let job = Job { terminal: a["terminal"] == true, args: strings(a, "args"), more, ..Job::new(&label, &[]) };
             let (ask, warn) = (text(a, "ask"), text(a, "warn"));
             let what = if !ask.is_empty() {
                 Do::Ask(ask, job)
@@ -182,22 +252,25 @@ pub fn role_menu(setup: &Value, role: &str) -> Vec<(String, Do)> {
     for p in list(setup, "providers").iter().filter(|p| p["installed"] == true) {
         let (id, models) = (text(p, "id"), strings(p, "models"));
         let note = if p["ready"] == true { String::new() } else { format!("  [{}]", text(p, "why")) };
+        let new = exposed(&id) && p["authorized"] != true;
         let seen = if exposed(&id) { "  (its login is visible to the agent; cost not limited)" } else { "" };
         for s in std::iter::once(id.clone()).chain(models.iter().map(|m| format!("{id}:{m}"))) {
             let others: Vec<String> = kept.iter().filter(|k| provider(k) != id).cloned().collect();
-            choose.push((format!("{s}{seen}{note}"), Do::Job(given(&s, &others, false))));
+            // the first use of a login that an agent can read is a decision of its own
+            let agreed = |job| if new { Do::Confirm(format!("Let {s} work in this project? {}: {EXPOSED}", text(p, "label")), job) } else { Do::Job(job) };
+            choose.push((format!("{s}{seen}{note}"), agreed(given(&s, &others, false))));
             if provider(&first) != id {
                 let all: Vec<String> = others.into_iter().chain([s.clone()]).collect();
                 if exposed(&id) && !exposed(&provider(&first)) {
                     let warn = format!("{s} keeps its login where the agent can read it, and {first} does not. Accept every substitute of {role} taking over by itself?");
                     add.push((format!("{s}, taking over by itself{note}"), Do::Confirm(warn, given(&first, &all, true))));
-                    add.push((format!("{s}, listed but never by itself{note}"), Do::Job(given(&first, &all, false))));
+                    add.push((format!("{s}, listed but never by itself{note}"), agreed(given(&first, &all, false))));
                 } else {
-                    add.push((format!("{s}{note}"), Do::Job(given(&first, &all, false))));
+                    add.push((format!("{s}{note}"), agreed(given(&first, &all, false))));
                 }
             }
         }
-        if !models.is_empty() || id != "claude" {
+        if !new && (!models.is_empty() || id != "claude") {
             let job = Job { args: vec!["team".into(), "set".into(), role.into()], ..Job::new(&format!("change {role}"), &[]) };
             choose.push((format!("{id} with another model ..."), Do::Ask(format!("{role}: type {id}:MODEL, its substitutes are removed"), job)));
         }
@@ -216,6 +289,14 @@ pub fn provider_menu(p: &Value) -> Vec<(String, Do)> {
     if !login.is_empty() && p["installed"] == true {
         out.push((format!("Sign in to {label}"), Do::Job(Job { args: login, terminal: true, ..Job::new(&format!("sign in to {label}"), &[]) })));
     }
+    if p["installed"] == false {
+        let said = format!("{label} is not installed on this computer. Install it as its maker says, then choose Look again. Your team works without it.");
+        return vec![(format!("{label} is not installed: what to do"), Do::Say(label, said))];
+    }
+    if id == "codex" && p["signed_in"] == false {
+        let said = "Codex keeps one sign-in, your own. Run `codex login` in another terminal, come back and choose Look again.\nDTE shows that file to the agents that use Codex, read-only.";
+        out.push((format!("Sign in to {label}: how"), Do::Say(label.clone(), said.into())));
+    }
     if p["authorized"] == true {
         out.push((format!("Stop using {label}"), Do::Job(Job::new(&format!("stop using {label}"), &["provider", "disable", &id]))));
     } else {
@@ -225,14 +306,26 @@ pub fn provider_menu(p: &Value) -> Vec<(String, Do)> {
             Do::Confirm(format!("Allow {label} to work on this project?{warn}"), Job::new(&format!("allow {label}"), &["provider", "enable", &id])),
         ));
     }
-    out.push(("Clear its pause after a failure".into(), Do::Job(Job::new(&format!("clear the pause of {label}"), &["provider", "reset", &id]))));
+    if text(p, "why").starts_with("paused") {
+        out.push(("Try it again now".into(), crate::guide::again(&id)));
+    }
     out
 }
+
+const EXPOSED: &str = "the agents can read its login, and its cost is neither measured nor limited.";
 
 pub fn presets(setup: &Value) -> Vec<(String, Do)> {
     let mut out: Vec<(String, Do)> = strings(setup, "presets")
         .into_iter()
-        .map(|n| (n.clone(), Do::Confirm(format!("Replace the team of this project by the preset {n}?"), Job::new("change the team", &["team", "preset", &n]))))
+        .map(|n| {
+            let seen = strings(&setup["exposes"], &n).join(", ");
+            let seen = if seen.is_empty() { seen } else { format!(" {seen}: {EXPOSED}") };
+            let named = list(setup, "quick").iter().find(|q| text(q, "id") == n).map(|q| format!("{}  {}", text(q, "label"), text(q, "about")));
+            (
+                named.unwrap_or_else(|| n.clone()),
+                Do::Confirm(format!("Replace the team of this project by the preset {n}?{seen}"), Job::new("change the team", &["team", "preset", &n])),
+            )
+        })
         .collect();
     if setup["team"].as_object().is_some_and(|t| !t.is_empty()) {
         out.push(("Save this team as a preset ...".into(), Do::Ask("name of the preset".into(), Job::new("save the preset", &["team", "keep"]))));
@@ -243,7 +336,7 @@ pub fn presets(setup: &Value) -> Vec<(String, Do)> {
 
 pub fn projects(setup: &Value) -> Vec<(String, Do)> {
     let mut out = vec![("New project ...".to_string(), Do::NewProject)];
-    out.extend(list(setup, "projects").iter().filter(|p| p["exists"] == true).map(|p| {
+    out.extend(list(setup, "projects").iter().filter(|p| p["exists"] == true && p["repo"] != setup["repo"]).map(|p| {
         let (repo, m) = (text(p, "repo"), text(p, "mission"));
         (format!("{repo}{}", if m.is_empty() { String::new() } else { format!("  ({m} {})", text(p, "phase")) }), Do::Open(repo.into()))
     }));
@@ -274,7 +367,7 @@ pub fn simulated() -> Value {
   {"id":"claude","label":"Claude Code","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"brokered","evidence":"simulated","spending":"measured; stops at US$ 0.5"},
   {"id":"codex","label":"Codex","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"exposed","evidence":"simulated","spending":"US$ not measured, no limit (tokens as it reports)"}],
  "roles":["CTO","PRINCIPAL_ENGINEER","REVIEWER","DEVELOPERS","DEVOPS","QA","SECURITY","RELEASE","RESEARCH_LEAD"],
- "team":{"CTO":{"provider":"claude","model":"opus"},"PRINCIPAL_ENGINEER":{"provider":"claude","model":"sonnet"},"REVIEWER":{"provider":"claude","model":"sonnet"},
+ "origin":"project","cap":0.5,"team":{"CTO":{"provider":"claude","model":"opus"},"PRINCIPAL_ENGINEER":{"provider":"claude","model":"sonnet"},"REVIEWER":{"provider":"claude","model":"sonnet"},
   "DEVELOPERS":{"provider":"claude","model":"haiku","fallback":[{"provider":"codex","model":null,"accepted":true}]},"DEVOPS":{"provider":"claude","model":"sonnet"},
   "QA":{"provider":"codex","model":null},"SECURITY":{"provider":"claude","model":"sonnet"},"RELEASE":{"provider":"codex","model":null},
   "RESEARCH_LEAD":{"provider":"claude","model":"sonnet"}},
@@ -297,6 +390,13 @@ mod tests {
         assert!(add.iter().any(|(_, d)| matches!(d, Do::Confirm(_, j) if j.args.ends_with(&["codex".into(), "--accept-exposed-login".into()]))));
         let Do::Menu(_, first) = &menu[0].1 else { panic!() };
         assert!(!first.iter().any(|(_, d)| accepting(d)));
+    }
+
+    #[test]
+    fn a_defect_is_told_in_a_sentence_before_its_details() {
+        let said = plain("Traceback (most recent call last):\n  File \"x\"\nKeyError: 'a'");
+        assert!(said.starts_with("DTE met a problem it did not expect: KeyError: 'a'") && said.contains("File \"x\""));
+        assert_eq!(plain("dte: not trusted"), "not trusted");
     }
 
     #[test]
