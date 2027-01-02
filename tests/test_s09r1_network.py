@@ -194,11 +194,14 @@ def test_a_credential_inside_a_git_repository_or_readable_by_others_is_refused(t
     proxy.close(); server.shutdown()
 
 
-def test_the_credential_lives_in_the_runtime_directory(monkeypatch):
+def test_the_credential_outlives_a_restart_and_an_earlier_one_still_serves(monkeypatch, tmp_path):
     monkeypatch.delenv("DTE_CLAUDE_TOKEN_FILE", raising=False)
-    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/7")
-    assert str(broker.credential()) == "/run/user/7/dte/claude.token"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run")); monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    assert broker.credential() == broker.stored() and str(broker.stored()).startswith(str(tmp_path / "state/dte/logins/"))
+    (tmp_path / "run/dte").mkdir(parents=True); (tmp_path / "run/dte/claude.token").write_text("x")      # as rc3 kept it, in memory
+    assert broker.credential() == tmp_path / "run/dte/claude.token"
     monkeypatch.setenv("DTE_CLAUDE_TOKEN_FILE", "/elsewhere/t")
     assert str(broker.credential()) == "/elsewhere/t"
     monkeypatch.delenv("DTE_CLAUDE_TOKEN_FILE"); monkeypatch.delenv("XDG_RUNTIME_DIR")
-    assert broker.credential() is None
+    assert broker.credential() == broker.stored()
+

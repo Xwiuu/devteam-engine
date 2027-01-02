@@ -51,7 +51,7 @@ TASK = _object(["id", "text", "scope", "contract"], **LINE, scope=_list(ANY, "fi
 TEXTS = lambda about: _list(_text(1000), about, most=30)
 
 
-def schema(phase, research=False, solo=False, replan=False, native=False):
+def schema(phase, research=False, solo=False, replan=False, native=False, stacks=()):
     """The form of a specification or of a plan. The final decision has none: mission.py reads whatever it says, so that asking again
     for the form never loses a departure it reported."""
     build = {**TASK, "properties": {**TASK["properties"], **({"contract": ASKED_CONTRACT} if native else {}), **({"continues": ID} if replan else {})}}
@@ -59,7 +59,8 @@ def schema(phase, research=False, solo=False, replan=False, native=False):
         task = _object(["id", "text"], **LINE) if research else build
         return _object(["tasks"], closed=False, tasks=_list(task), reply={"description": "text, only with no tasks: why none can do it"})
     level = lambda *names: {"type": "string", "enum": list(names)}
-    return _object(["objective"], closed=False, objective=_text(2000), requirements=TEXTS("in the owner's words; needed unless there are questions"),
+    chosen = {"stack": {"type": "string", "enum": list(stacks), "description": "the language and tools this project will have"}, "stack_why": _text(1000, "why")} if stacks else {}
+    return _object(["objective"], closed=False, **chosen, objective=_text(2000), requirements=TEXTS("in the owner's words; needed unless there are questions"),
                    acceptance=TEXTS("each one checkable; needed unless there are questions"), risks=TEXTS("what could go wrong"), questions=TEXTS("only for the owner to decide"),
                    findings=_list(ANY, "what whoever plans needs to know of the code, with file:line, so that it is not read twice"),
                    **({} if research else {"complexity": level("low", "medium", "high"), "risk": level("low", "medium", "high", "critical")}),

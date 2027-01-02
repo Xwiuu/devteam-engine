@@ -34,10 +34,12 @@ def cost(model, used, fast=False, us=False):
     return sum(n * p for n, p in zip(counts, PRICES.get(name, UNKNOWN))) * factor * (2 if fast else 1) * (1.1 if us else 1) / 1e6
 
 
-def describe(used):
-    """One line about api-usage.json. Counters kept before costs were recorded have no price."""
+def describe(used, priced=False):
+    """One line about api-usage.json. `priced`: for a project that still has a ceiling in dollars, set before subscriptions came first."""
     if "usd" not in used:
         return f"{used.get('requests', '-')} requests, {used.get('tokens', '-')} tokens"
     read = f", {used['cache_read'] / used['tokens']:.0%} read from cache" if used["tokens"] and used.get("cache_read") else ""
     partial = " or more (older requests were not priced)" if used.get("unpriced") else ""
+    if not priced:
+        return f"{used['requests']} requests, {used['tokens']} tokens{read}"
     return f"{used['requests']} requests, {used['tokens']} tokens{read}, US$ {used['usd']:.4f}{partial} at list price"

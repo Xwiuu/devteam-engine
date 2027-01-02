@@ -2,6 +2,27 @@
 
 Newest first, in the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are written as Python writes them: `3.0.0rc10` is the tenth candidate for 3.0.0.
 
+## 3.1.0rc4 (2027-01-02, experimental)
+Subscriptions first. One small real mission went by itself from an empty folder to `GO`, with Claude and Codex. Antigravity and Kimi were detected for real, but never worked with a real model.
+
+**New**
+- Only the subscriptions you are signed in to are used: no API key, no credits, no automatic extra usage. What cannot be assured is refused, with the reason on the screen.
+- The team is chosen role by role, from the agents this computer has, each with its state, model and substitute. "Save as default team" gives it to every new project.
+- The language, or several, and the real test commands are found in the project's files: now also Vitest, Jest, Mocha, Maven, Gradle, PHPUnit, Pest, Dart and Flutter. In an empty folder you describe the mission and the CTO chooses.
+- Usage shows each plan's limits, what is left, when it renews, tokens, context, memory and CPU.
+- At the limit of a plan a substitute takes over, or the work is kept and goes on by itself at the renewal.
+
+**Changed**
+- No dollar figure, price estimate or spending question in the default flow. A ceiling set in an earlier version still holds, and Setup offers to remove it.
+- The presets Economy, Balanced and Maximum quality are no longer part of the first steps.
+- The token of `dte login` is kept in `~/.local/state/dte/logins/claude/`, private and out of every sandbox, and survives a reboot. One made by an earlier version serves until then.
+- OpenCode and Kilo are refused unless `dte policy set subscription_only off`.
+- Packages already downloaded are shown to the agents only for the tools the project uses.
+
+**Fixed**
+- `dte start` no longer waits for an advice role whose program does not stay open.
+- A mission that is refused leaves the project's settings as they were.
+
 ## 3.1.0rc3 (2027-01-01, experimental)
 The Command Center can be used without reading anything first. Tested with simulated agents only; no real mission has run with this version.
 

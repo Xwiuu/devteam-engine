@@ -31,7 +31,7 @@ def test_provider_list_enable_disable_and_reset(repo, tmp_path, monkeypatch):
         (tmp_path / "bin" / name).write_text("#!/bin/sh\necho 1.0\n"); (tmp_path / "bin" / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:{os.environ['PATH']}")
     code, out = dte(repo, "provider", "list")
-    assert code == 0 and "claude" in out and "kilo" in out and "dte provider login kilo" in out
+    assert code == 0 and "claude" in out and "kilo" in out and "kilo: Kilo Code works with prepaid credits" in out
     assert dte(repo, "provider", "enable", "kilo", "--fallback-rank", "1", "--max-workers", "1", "--model", "a/b")[0] == 0
     state = Project.open(repo).state
     assert json.loads((state / "providers.json").read_text())["kilo"] == \

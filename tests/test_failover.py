@@ -98,7 +98,7 @@ def test_blocking_failure_moves_the_task_and_keeps_everything(multi, kind):
     assert (multi["p"].state / "worktrees/T1/T1-half.txt").read_text() == "unfinished"
     assert git(multi["p"].repo, "show", f"{after['snapshot']}:T1-half.txt") == "unfinished"
     assert any("failover" in (multi["p"].state / r).read_text() for r in after["evidence_refs"])
-    assert multi["s"].load()["down"]["claude"] == {"class": kind, "until": None}
+    assert multi["s"].load()["down"]["claude"]["class"] == kind and multi["s"].load()["down"]["claude"]["until"] is None
     assert len(multi["w"].snapshot().agents(multi["p"].id, "w-T1", after["session"])) == 1
     multi["ctl"].tick(); multi["make"]().tick()
     assert len(launches(multi)) == 2                                                   # no duplicates

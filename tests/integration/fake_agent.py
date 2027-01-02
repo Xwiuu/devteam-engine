@@ -8,9 +8,23 @@ from pathlib import Path
 
 if "--help" in sys.argv:
     sys.exit(print("  --json-schema <schema>   as the real CLI says"))
+if sys.argv[1:] in (["login", "status"], ["auth", "status"]):      # what each CLI says of its account
+    sys.exit(print("Logged in using ChatGPT" if sys.argv[1] == "login" else json.dumps(
+        {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "pro"})))
+if sys.argv[1:] == ["app-server"]:                        # the questions of dte/subscription.py: a plan with room left, and no credits
+    window = {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": 4102444800}
+    said = {1: {}, 2: {"account": {"type": "chatgpt"}}, 3: {"ordinaryUsageAllowed": True, "rateLimits": {
+        "planType": "plus", "credits": {"hasCredits": False, "unlimited": False}, "primary": window}}}
+    for line in sys.stdin:
+        if "id" in (one := json.loads(line)):
+            print(json.dumps({"id": one["id"], "result": said[one["id"]]}), flush=True)
+    sys.exit()
 other = Path(sys.argv[0]).name != "fake_agent.py"        # invoked as another CLI (symlink): no session argument
 AUTONOMY = ("--permission-mode=", "--allowedTools=", "--disallowedTools=")        # accepted anywhere by the real CLI
 args = [a for a in sys.argv[1:] if not a.startswith(AUTONOMY)]
+if other and "DTE_SESSION" not in os.environ:            # the idle pane of a role
+    print("ROLE READY", flush=True)
+    time.sleep(10 ** 6)
 flag, session = ("--other", os.environ["DTE_SESSION"]) if other else (args[0], args[1])
 prompt = sys.stdin.read() if sys.argv[-1] == "-" else sys.argv[-1]          # headless CLIs get it on standard input
 if other and "exec" in sys.argv:                          # the first line `codex exec --json` prints

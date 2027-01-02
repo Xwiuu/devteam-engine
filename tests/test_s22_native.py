@@ -1,8 +1,8 @@
 """The native rules answer exactly like the Python ones, on generated cases and on a recorded ledger."""
-import json, math, os, random, shutil, subprocess
+import json, os, random, shutil, subprocess
 from pathlib import Path
 import pytest
-from dte import claude, prices, resources, scheduler
+from dte import claude, resources, scheduler
 
 RUST = Path(__file__).resolve().parents[1] / "rust"
 pytestmark = pytest.mark.skipif(not shutil.which("cargo"), reason="needs the Rust toolchain")
@@ -58,15 +58,6 @@ def test_admission(binary):
     for c, s in zip(cases, said, strict=True):
         assert tuple(s) == resources.admit(c["running"], c["maximum"], c["available"], c["psi"], load=c["load"],
                                            spare=c["spare"], tight=c["tight"]), c
-
-
-def test_prices(binary):
-    rng = random.Random(25)
-    models = [f"claude-{m}" for m in prices.PRICES] + ["claude-haiku-5-5-20261001", "unheard-of", ""]
-    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "ephemeral_5m_input_tokens", "cache_read_input_tokens")
-    cases = [(m, {k: rng.choice([0, rng.randint(0, 150_000)]) for k in keys}) for m in models for _ in range(200)]
-    for (m, used), s in zip(cases, ask(binary, [{"rule": "cost", "model": m, "used": u} for m, u in cases]), strict=True):
-        assert math.isclose(s, prices.cost(m, used), rel_tol=1e-12, abs_tol=1e-15), (m, used)
 
 
 def test_a_recorded_project_reads_the_same(binary, tmp_path):

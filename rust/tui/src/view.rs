@@ -254,8 +254,7 @@ fn help(f: &mut Frame, app: &mut App, body: Rect) {
     lines.extend([Line::default(), Line::from("everywhere").bold()]);
     lines.extend(all.iter().map(|(k, v)| field(k, *v)));
     lines.extend(
-        ["", "Every action is a `dte` command. N/A: not measured. Costs are tokens at", "the public list price: an estimate, not a bill.   esc closes this"]
-            .map(Line::from),
+        ["", "Every action is a `dte` command. N/A: the provider does not say.", "Only your plans are used: no API key, no credits.   esc closes this"].map(Line::from),
     );
     let area = body.centered(Constraint::Max(78), Constraint::Max(lines.len() as u16 + 2));
     app.hits.clear();
@@ -403,7 +402,7 @@ fn summary(f: &mut Frame, app: &App, area: Rect) {
     if let (None, Some(s)) = (&w.mission, &app.setup) {
         // nothing to report yet: what the first mission will start with
         let said = |id: &str| crate::control::list(s, "steps").iter().find(|x| x["id"] == id).map(|x| dte_core::json::text(x, "detail")).unwrap_or_default();
-        let lines = [("team", "team"), ("tests", "tests"), ("limit", "budget"), ("trust", "trust")].map(|(name, id)| field(name, said(id)));
+        let lines = [("team", "team"), ("tests", "tests"), ("plan", "plan"), ("trust", "trust")].map(|(name, id)| field(name, said(id)));
         return f.render_widget(Paragraph::new(lines.to_vec()).block(panel("this project")), area);
     }
     let block = panel("mission");
@@ -426,37 +425,36 @@ fn summary(f: &mut Frame, app: &App, area: Rect) {
         gates.push(Span::from(format!("CTO:{}", m.decision)).fg(state_color(&m.decision)).bold());
     }
     f.render_widget(Line::from(gates), rows[1]);
-    f.render_widget(Line::from(vec![Span::from("spent ").fg(DIM), Span::from(spent(w, &app.unpriced()))]), rows[2]);
-    f.render_widget(Line::from(vec![Span::from("limits ").fg(DIM), Span::from(limits_line(w))]), rows[3]);
+    f.render_widget(Line::from(vec![Span::from("tokens ").fg(DIM), Span::from(or_dash(w.api.as_ref(), |a| format!("{} by Claude", count(a.tokens))))]), rows[2]);
+    f.render_widget(Line::from(vec![Span::from("plans ").fg(DIM), Span::from(limits_line(w))]), rows[3]);
 }
 
-fn spent(w: &World, others: &[String]) -> String {
-    let Some(a) = &w.api else { return "N/A (no request recorded)".into() };
-    let cap = w.caps.2.map(|c| format!(" of ${c:.2}")).unwrap_or_default();
-    let only = if others.is_empty() { String::new() } else { format!(" (not {})", others.join(", ")) };
-    format!("{} tokens, {}{cap} at list price{only}", count(a.tokens), or_dash(a.usd, |u| format!("${u:.4}")))
+/// One figure for each window of each plan, the latest: the API's headers and Claude Code's status line name the same two differently.
+fn plans(w: &World) -> Vec<dte_core::sessions::Limit> {
+    let mut shown: Vec<dte_core::sessions::Limit> = vec![];
+    for l in &w.limits {
+        let mut l = l.clone();
+        l.name = match l.name.as_str() {
+            "five hour" => "5h".into(),
+            "seven day" | "7d" => "weekly".into(),
+            _ => l.name,
+        };
+        match shown.iter_mut().find(|s| s.provider == l.provider && s.name == l.name) {
+            Some(s) if l.at > s.at => *s = l,
+            Some(_) => {}
+            None => shown.push(l),
+        }
+    }
+    shown
 }
 
 fn limits_line(w: &World) -> String {
-    if w.limits.is_empty() {
-        return "N/A (not reported by the provider)".into();
+    let shown: Vec<String> = plans(w).iter().map(|l| format!("{} {} {:.0}%", l.provider, l.name, l.used_percent)).collect();
+    if shown.is_empty() {
+        "N/A (no provider said how much is used)".into()
+    } else {
+        shown.join("  ")
     }
-    // the API headers and the status line name the same two windows differently: one figure each, the latest
-    let mut shown: Vec<(String, f64, f64)> = vec![];
-    for l in &w.limits {
-        let name = match l.name.as_str() {
-            "five hour" => "5h",
-            "seven day" => "7d",
-            other => other,
-        };
-        let name = if l.provider == "claude" { name.to_string() } else { format!("{} {name}", l.provider) };
-        match shown.iter_mut().find(|s| s.0 == name) {
-            Some(s) if l.at > s.2 => *s = (name, l.used_percent, l.at),
-            Some(_) => {}
-            None => shown.push((name, l.used_percent, l.at)),
-        }
-    }
-    shown.iter().map(|(name, used, _)| format!("{name} {used:.0}%")).collect::<Vec<_>>().join("  ")
 }
 
 fn event_line(e: &dte_core::world::Event) -> Line<'static> {
@@ -568,7 +566,6 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
             Cell::from(format!("{}/{}", m.provider, short(&m.model))),
             Cell::from(context(w, m)),
             Cell::from(or_dash(s.filter(|s| s.counted), |s| count(s.total.output))),
-            Cell::from(or_dash(s, |s| or_dash(s.usd, |u| format!("{u:.4}")))),
             Cell::from(or_dash(u, |u| format!("{:.0}", u.mib))),
             Cell::from(or_dash(u.and_then(|u| u.cpu), |c| format!("{c:.0}"))),
             Cell::from(m.doing.clone()),
@@ -579,10 +576,10 @@ fn agents(f: &mut Frame, app: &mut App, body: Rect) {
             row
         }
     });
-    let widths = [18, 10, 20, 12, 8, 8, 6, 5].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let widths = [18, 10, 24, 12, 8, 6, 5].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
     let title = if app.extra > 0 { format!("agents (+{} task(s) not on stage)", app.extra) } else { "agents".into() };
     f.render_widget(
-        Table::new(rows, widths).header(header_row(&["agent", "state", "provider/model", "context", "out tok", "US$ est", "MiB", "CPU%", "doing"])).block(panel(&title)),
+        Table::new(rows, widths).header(header_row(&["agent", "state", "provider/model", "context", "out tok", "MiB", "CPU%", "doing"])).block(panel(&title)),
         list,
     );
     let Some(m) = app.members.get(app.agent) else { return };
@@ -706,96 +703,98 @@ fn tasks(f: &mut Frame, app: &mut App, body: Rect) {
 }
 
 // ---- usage
+/// The plans first: how much of each is used, what is left and when it renews; then the tokens, and what this computer gives.
 fn usage(f: &mut Frame, app: &App, body: Rect) {
     let w = &app.world;
-    let others = app.unpriced();
-    let [top, middle, bottom] =
-        Layout::vertical([Constraint::Length(if others.is_empty() { 6 } else { 7 }), Constraint::Length(w.limits.len().max(1) as u16 + 3), Constraint::Fill(1)])
-            .areas(body);
-    let block = panel("this project, counted by the broker");
-    let inner = block.inner(top);
-    f.render_widget(block, top);
-    let rows: [Rect; 5] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
-    if !others.is_empty() {
-        let said = format!("Claude only. Not measured and not limited in US$: {}", others.join(", "));
-        f.render_widget(Line::from(said).fg(Color::Yellow), rows[4]);
+    let none = serde_json::Value::Null;
+    let known = crate::control::list(app.setup.as_ref().unwrap_or(&none), "providers");
+    let limits = plans(w);
+    let mut who: Vec<(String, String, String)> = known
+        .iter()
+        .filter(|p| p["state"] != "Not installed")
+        .map(|p| ["id", "state", "plan"].map(|k| dte_core::json::text(p, k)))
+        .map(|[id, state, plan]| (id, state, plan))
+        .collect();
+    for l in &limits {
+        if !who.iter().any(|p| p.0 == l.provider) {
+            who.push((l.provider.clone(), String::new(), String::new()));
+        }
     }
+    let na = |t: &str| if t.is_empty() { "N/A".to_string() } else { t.to_string() };
+    let mut rows = vec![];
+    for (id, state, plan) in &who {
+        let paused = w.down.iter().find(|d| d.0 == *id);
+        let state = paused.map_or(na(state), |d| format!("Paused{}", d.2.map_or(String::new(), |u| format!(" {}", span(u - w.now)))));
+        let color = if paused.is_some() || state == "Unavailable" { Color::Red } else { Color::Reset };
+        let mine: Vec<_> = limits.iter().filter(|l| l.provider == *id).collect();
+        let first = |n: usize, t: &str| if n == 0 { t.to_string() } else { String::new() };
+        if mine.is_empty() {
+            rows.push(
+                Row::new([id.clone(), state.clone(), na(plan), "N/A".into(), String::new(), "N/A".into(), "N/A".into(), "N/A".into(), "N/A".into()])
+                    .style(Style::new().fg(color)),
+            );
+        }
+        for (n, l) in mine.into_iter().enumerate() {
+            let filled = (l.used_percent.clamp(0.0, 100.0) / 5.0).round() as usize;
+            let hue = match l.used_percent {
+                p if p >= 90.0 => Color::Red,
+                p if p >= 70.0 => Color::Yellow,
+                _ => Color::Green,
+            };
+            rows.push(Row::new(vec![
+                Cell::from(first(n, id)),
+                Cell::from(first(n, &state)).style(Style::new().fg(color)),
+                Cell::from(first(n, &na(plan))),
+                Cell::from(l.name.clone()),
+                Cell::from(format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled))).style(Style::new().fg(hue)),
+                Cell::from(format!("{:.0}%", l.used_percent)),
+                Cell::from(format!("{:.0}%", (100.0 - l.used_percent).max(0.0))),
+                Cell::from(or_dash(l.resets_at, |r| format!("in {}", span(r - w.now)))),
+                Cell::from(format!("{} ago, {}", span(w.now - l.at), l.source)),
+            ]));
+        }
+    }
+    let [top, tokens, middle, bottom] =
+        Layout::vertical([Constraint::Length(rows.len().max(1) as u16 + 3), Constraint::Length(5), Constraint::Min(4), Constraint::Length(4)]).areas(body);
+    if rows.is_empty() {
+        f.render_widget(Paragraph::new("N/A: no provider said how much of its plan is used").fg(DIM).block(panel("your plans")), top);
+    } else {
+        let widths = [10, 15, 6, 14, 21, 6, 6, 12].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+        f.render_widget(
+            Table::new(rows, widths)
+                .header(header_row(&["provider", "state", "plan", "limit", "used", "", "left", "renews", "told"]))
+                .block(panel("your plans, as each provider tells it")),
+            top,
+        );
+    }
+    let block = panel("Claude's tokens in this project, counted by DTE");
+    let inner = block.inner(tokens);
+    f.render_widget(block, tokens);
+    let rows: [Rect; 3] = Layout::vertical([Constraint::Length(1); 3]).areas(inner);
     match &w.api {
         None => f.render_widget(Line::from("N/A: no request recorded").fg(DIM), rows[0]),
         Some(a) => {
-            let capped = |f: &mut Frame, at: Rect, what: String, used: f64, cap: Option<f64>, shown: Option<String>| match cap {
-                Some(c) => bar(
-                    f,
-                    at,
-                    format!("{what} of {}", shown.unwrap_or_default()),
-                    used / c,
-                    if used >= c {
+            let capped = |f: &mut Frame, at: Rect, what: String, used: u64, cap: Option<u64>| match cap {
+                Some(c) => {
+                    let part = used as f64 / c as f64;
+                    let color = if part >= 1.0 {
                         Color::Red
-                    } else if used >= 0.8 * c {
+                    } else if part >= 0.8 {
                         Color::Yellow
                     } else {
                         Color::Green
-                    },
-                ),
-                None => f.render_widget(Line::from(format!("{what} (no cap set)")), at),
+                    };
+                    bar(f, at, format!("{what} of the {} this project allows itself", count(c)), part, color)
+                }
+                None => f.render_widget(Line::from(what), at),
             };
-            capped(f, rows[0], format!("{} requests", a.requests), a.requests as f64, w.caps.0.map(|c| c as f64), w.caps.0.map(count));
-            capped(f, rows[1], format!("{} tokens", count(a.tokens)), a.tokens as f64, w.caps.1.map(|c| c as f64), w.caps.1.map(count));
-            capped(
-                f,
-                rows[2],
-                format!("{} at list price", or_dash(a.usd, |u| format!("US$ {u:.4}"))),
-                a.usd.unwrap_or(0.0),
-                w.caps.2,
-                w.caps.2.map(|c| format!("US$ {c:.2}")),
-            );
-            let missing = if a.unpriced > 0 { format!("  ({} older request(s) without a price)", a.unpriced) } else { String::new() };
-            f.render_widget(
-                Line::from(format!(
-                    "input {}  output {}  cache read {}  cache write {}{missing}",
-                    or_dash(a.input, count),
-                    or_dash(a.output, count),
-                    or_dash(a.cache_read, count),
-                    or_dash(a.cache_write, count)
-                ))
-                .fg(DIM),
-                rows[3],
-            );
+            capped(f, rows[0], format!("{} requests", a.requests), a.requests, w.caps.0);
+            capped(f, rows[1], format!("{} tokens", count(a.tokens)), a.tokens, w.caps.1);
+            let [input, output, read, write] = [a.input, a.output, a.cache_read, a.cache_write].map(|n| or_dash(n, count));
+            f.render_widget(Line::from(format!("input {input}  output {output}  cache read {read}  cache write {write}")).fg(DIM), rows[2]);
         }
     }
-    if w.limits.is_empty() {
-        let text = "N/A: no limit was reported. They appear when the API answers with limit headers, or when Claude Code's status line carries them.";
-        f.render_widget(Paragraph::new(text).fg(DIM).wrap(Wrap { trim: true }).block(panel("subscription and API limits")), middle);
-    } else {
-        let rows = w.limits.iter().map(|l| {
-            let color = if l.used_percent >= 90.0 {
-                Color::Red
-            } else if l.used_percent >= 70.0 {
-                Color::Yellow
-            } else {
-                Color::Green
-            };
-            let filled = (l.used_percent.clamp(0.0, 100.0) / 5.0).round() as usize;
-            Row::new(vec![
-                Cell::from(l.provider.clone()),
-                Cell::from(l.name.clone()),
-                Cell::from(format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled))).style(Style::new().fg(color)),
-                Cell::from(format!("{:.0}%", l.used_percent)),
-                Cell::from(or_dash(l.resets_at, |r| format!("in {}", span(r - w.now)))),
-                Cell::from(l.source),
-                Cell::from(format!("{} ago", span(w.now - l.at))),
-            ])
-        });
-        let widths = [10, 16, 21, 6, 12, 15, 10].map(Constraint::Length);
-        f.render_widget(
-            Table::new(rows, widths)
-                .header(header_row(&["provider", "window", "used", "", "resets", "source", "reported"]))
-                .block(panel("subscription and API limits, as reported")),
-            middle,
-        );
-    }
-    let mut by: Vec<(String, dte_core::prices::Usage, usize, Option<f64>, bool)> = vec![];
+    let mut by: Vec<(String, dte_core::usage::Usage, usize, Option<f64>, bool)> = vec![];
     for s in w.sessions.values() {
         let name = format!("{}/{}", s.provider, if s.model.is_empty() { "N/A" } else { &s.model });
         let at = by.iter().position(|b| b.0 == name).unwrap_or_else(|| {
@@ -808,21 +807,43 @@ fn usage(f: &mut Frame, app: &App, body: Rect) {
         b.1.cache_read += s.total.cache_read;
         b.1.cache_write += s.total.cache_write;
         b.2 += 1;
+        b.3 = s.context_percent.map(|p| b.3.unwrap_or(0.0).max(p)).or(b.3);
         b.4 |= s.counted;
-        b.3 = s.usd.map(|u| b.3.unwrap_or(0.0) + u).or(b.3);
     }
-    by.sort_by(|a, b| b.3.unwrap_or(-1.0).total_cmp(&a.3.unwrap_or(-1.0)));
-    let rows = by.into_iter().map(|(m, u, n, usd, counted)| {
+    by.sort_by(|a, b| b.1.output.cmp(&a.1.output).then(a.0.cmp(&b.0)));
+    let rows = by.into_iter().map(|(m, u, n, context, counted)| {
         let told = |n: u64| or_dash(counted.then_some(n), count);
-        Row::new([m, n.to_string(), told(u.input), told(u.output), told(u.cache_read), told(u.cache_write), or_dash(usd, |u| format!("{u:.4}"))])
+        Row::new([m, n.to_string(), told(u.input), told(u.output), told(u.cache_read), told(u.cache_write), or_dash(context, |p| format!("{p:.0}%"))])
     });
-    let widths = [28, 9, 10, 10, 12, 12, 10].map(Constraint::Length);
+    let widths = [34, 9, 10, 10, 12, 12, 16].map(Constraint::Length);
     f.render_widget(
         Table::new(rows, widths)
-            .header(header_row(&["model", "sessions", "input", "output", "cache read", "cache write", "US$ est"]))
-            .block(panel("by model, from the sessions' own records")),
-        bottom,
+            .header(header_row(&["model", "sessions", "input", "output", "cache read", "cache write", "fullest context"]))
+            .block(panel("tokens and context by model, from the sessions' own records")),
+        middle,
     );
+    let r = w.host.readings;
+    let team = w.sample.groups.get("agents");
+    let lines = vec![
+        field(
+            "RAM",
+            format!(
+                "agents {}; {} of {} MiB of this computer free",
+                or_dash(team, |u| format!("{:.0} MiB", u.mib)),
+                or_dash(r.available_mib, |n| n.to_string()),
+                or_dash(w.host.total_mib, |n| n.to_string())
+            ),
+        ),
+        field(
+            "CPU",
+            format!(
+                "agents {}; load {}",
+                or_dash(team.and_then(|u| u.cpu), |c| format!("{c:.0}%")),
+                or_dash(r.load, |l| format!("{l:.2} per CPU, {} CPUs", w.host.cpus))
+            ),
+        ),
+    ];
+    f.render_widget(Paragraph::new(lines).block(panel("this computer")), bottom);
 }
 
 // ---- research
@@ -950,7 +971,7 @@ mod tests {
         w.limits = [("5h", 28.0, 10.0), ("tokens", 3.0, 10.0), ("five hour", 31.0, 20.0), ("seven day", 17.0, 5.0)]
             .map(|(name, used_percent, at)| dte_core::sessions::Limit { name: name.into(), used_percent, at, ..like.clone() })
             .to_vec();
-        assert_eq!(limits_line(&w), "5h 31%  tokens 3%  7d 17%");
+        assert_eq!(limits_line(&w), "claude 5h 31%  claude tokens 3%  claude weekly 17%");
     }
 
     #[test]

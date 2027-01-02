@@ -16,7 +16,7 @@ class Person:
     def __init__(self, tmp, where, size=(130, 40), signed=True):
         self.tmp, self.name = tmp, f"dte-{os.getpid()}-{tmp.name}"[:60]
         (tmp / "bin").mkdir(exist_ok=True)
-        for name in ("claude", "herdr", "systemd-run"):
+        for name in ("claude", "herdr", "systemd-run", "node"):
             (tmp / "bin" / name).write_text("#!/bin/sh\necho 1.0\n"); (tmp / "bin" / name).chmod(0o755)
         if signed:
             self.sign_in()
@@ -120,34 +120,43 @@ def test_a_an_empty_folder(person, owned):
     who.press("Enter", then=["please confirm", str(here)])
     who.press("Enter", then="please confirm")                              # enter is not a yes
     assert not policy.load(project.Project.open(here).state)["trusted"]
-    who.press("y", then="Which language will this project use?")
-    who.press("Enter", then=["How should your team work?", "> Balanced (recommended)"])
-    who.press("Enter", then=["How much may this project spend?", "> US$ 5"])
+    now = who.press("y", then=["Who should be on your team?", "> Use this team", "Ready: Claude Code", "Claude Code, opus"])
+    assert not any(w in now for w in ("Which language", "US$", "How much may"))
+    who.press("Down", then="> Save as default team")
     who.press("Enter", then=["What are we building today?", "everything is ready"])
     text = "\n".join(f"{n}. a requirement, with q and ? in it" for n in range(900))
     who.paste(text); who.sees(f"{len(text)} of 60000")
-    now = who.press("C-s", then=["ready to start?", "claude:opus: cto", "US$ 5 for the whole project"])
-    assert "No spending limit" not in now
+    now = who.press("C-s", then=["ready to start?", "claude:opus: cto", "used so far"])
+    assert "US$" not in now and "pending limit" not in now
     who.press("Enter", then="M1")
     assert sent(here, text)
     p = project.Project.open(here)
-    assert team.load(p.state)["CTO"]["model"] == "opus" and policy.load(p.state)["api_max_usd"] == 5
+    assert team.load(p.state)["CTO"]["model"] == "opus" and policy.load(p.state)["api_max_usd"] == 0 and mission.load(p.state)["undecided"]
+    who.leave()
+    other = owned / "second"; other.mkdir()                                # the team is not asked about again
+    who = person(other)
+    who.sees("Let's create your project here"); time.sleep(1)
+    who.press("Enter", then="Do you trust this folder?"); who.press("Enter", then="please confirm")
+    who.press("y", then=["What are we building today?", "your default team"])
+    who.tmux("send-keys", "-t", "p", "-l", "go"); who.press("C-s", then=["ready to start?", "claude:opus: cto"]); who.press("Enter", then="M1")
+    assert sent(other, "go") and team.load(project.Project.open(other).state)["CTO"]["model"] == "opus"
 
 
 @drawn
 def test_b_a_folder_with_code_and_no_setup_by_mouse_on_a_small_terminal(person, owned):
-    here = owned / "shop"; here.mkdir(); (here / "package.json").write_text("{}"); (here / "a.js").write_text("1;\n")
+    here = owned / "shop"; here.mkdir(); (here / "package.json").write_text("{}"); (here / "a.test.js").write_text("require('node:test')('a', () => {});\n")
     who = person(here, size=(80, 24))
     who.click("Create the project here", "Let's save a starting point")
     time.sleep(1); who.click("Commit these 2 file(s)", "please confirm"); who.click("yes, do it", "Do you trust this folder?")
-    time.sleep(1); who.click("Trust this repository", "please confirm"); who.click("yes, do it", "this looks like node")
-    time.sleep(1); who.click("Use node", "How should your team work?")
-    time.sleep(1); who.click("Economy", "How much may this project spend?")
-    time.sleep(1); who.click("No limit", "What are we building today?")
+    time.sleep(1); who.click("Trust this repository", "please confirm"); who.click("yes, do it", "Who should be on your team?")
+    time.sleep(1); who.click("Developers", "who does it?")
+    time.sleep(1); who.click("Claude Code", "which model?")
+    time.sleep(1); who.click("haiku", "Claude Code, haiku")
+    time.sleep(1); who.click("Use this team", "What are we building today?")
     who.tmux("send-keys", "-t", "p", "-l", "a quick question page"); who.sees("21 of 60000")
-    who.click("[ Start mission ]", "No spending limit")
+    who.click("[ Start mission ]", "claude:haiku: developers")
     who.click("[ Start mission ]", "M1")
-    assert sent(here, "a quick question page")
+    assert sent(here, "a quick question page") and profiles.load(project.Project.open(here).state)["name"] == "node"
 
 
 @drawn
@@ -158,7 +167,7 @@ def test_c_a_project_of_version_3_0(person, owned):
     (p.state / "settings.json").write_text(json.dumps({"max_workers": 2, "model": "haiku", "stall": 900, "unguarded": False, "isolation": "strict"}))
     kept = {f: (p.state / f).read_bytes() for f in ("policy.json", "profile.json", "settings.json")}
     who = person(repo)
-    who.sees("This project comes from an earlier version", "Trust: agents may run", "Tests: python", "Spending limit: none")
+    who.sees("This project comes from an earlier version", "Trust: agents may run", "chosen by you")
     who.press("Enter", then="What are we building today?")
     assert kept == {f: (p.state / f).read_bytes() for f in kept} and p.version() == __version__ and not team.load(p.state)
     who.tmux("send-keys", "-t", "p", "-l", "go on"); who.press("C-s", then="ready to start?"); who.press("Enter", then="M1")
@@ -178,7 +187,7 @@ def test_d_an_interrupted_mission(person, owned):
 @drawn
 def test_e_a_provider_that_is_not_there(person, owned):
     repo, p = configured(owned)
-    team.apply(p.state, "economy"); policy.set_value(p.state, "api_max_usd", "1")
+    team.apply(p.state, "economy")
     team.save(p.state, {"QA": {"provider": "codex"}})
     who = person(repo, signed=False)
     who.sees("Connect your Claude account", "Sign in to Claude")
@@ -187,16 +196,13 @@ def test_e_a_provider_that_is_not_there(person, owned):
     who.press("C-s", then=["Connect your Claude account", "your text is kept"])
     who.sign_in()                                                          # in the browser, which is not ours to test
     who.press("r", then=["What are we building today?", "a thing"])
-    who.press("C-s", then=["ready to start?", "Codex is not ready: not installed", "cannot measure or limit"])
+    who.press("C-s", then=["ready to start?", "Codex is not ready (not installed)"])
 
 
 # ---- what the screen is told
-def test_the_presets_are_valid_and_say_what_they_cost(owned):
-    for name in team.QUICK:
-        assert {r: team.check(r, e) for r, e in team.BUILTIN[name].items()}.keys() == set(team.ROLES)
-        assert {e["provider"] for e in team.BUILTIN[name].values()} == {"claude"}
-    told = {q["id"]: q for q in setup.quick(owned / "state/dte/none", 0)}
-    assert told["economy"]["seats"]["DEVELOPERS"] == "claude:haiku" and "haiku US$ 0.1 in, 0.5 out" in told["economy"]["prices"] and "opus US$ 4 in" in told["maximum-quality"]["prices"]
+def test_the_presets_are_valid(owned):
+    for name, preset in team.BUILTIN.items():
+        assert {r: team.check(r, e) for r, e in preset.items()}.keys() == set(team.ROLES), name
 
 
 def test_a_preset_the_owner_named_before_stays_theirs(owned):
@@ -249,9 +255,9 @@ def test_a_ceiling_set_while_the_team_works_holds_at_once(owned, monkeypatch, ca
     class Team:
         wrap = cli.sandbox.Sandbox.__new__(cli.sandbox.Sandbox)
         def tick(self):
-            seen.append(proxies[0].limits["usd"])
+            seen.append(proxies[0].limits["requests"])
             if len(seen) == 1:
-                policy.set_value(p.state, "api_max_usd", "5")
+                policy.set_value(p.state, "api_max_requests", "5")
             elif len(seen) == 2:
                 (p.state / "policy.json").write_text("{")           # unreadable: the last ceiling stays
             else:
@@ -263,14 +269,13 @@ def test_a_ceiling_set_while_the_team_works_holds_at_once(owned, monkeypatch, ca
             cli.serve(p)
     finally:
         proxies[0].close()
-    assert seen == [0, 5, 5]
+    assert seen == [500, 5, 5]
 
 
-def test_a_preset_the_owner_named_is_not_described_as_ours_and_says_whose_login_shows(owned):
+def test_a_preset_says_whose_login_shows(owned):
     repo, p = configured(owned)
     (p.state.parent / "presets.json").write_text(json.dumps({"economy": {"QA": {"provider": "codex", "model": None, "fallback": []}}}))
     seen = setup.state(repo)
-    assert [q["id"] for q in seen["quick"]] == ["balanced", "maximum-quality"]
     assert seen["exposes"]["economy"] == ["Codex"] and seen["exposes"]["balanced"] == [] and "Codex" in seen["exposes"]["multi-provider"]
     providers.save(p.state, "codex", authorized=True)
     assert setup.state(repo)["exposes"]["economy"] == []
@@ -278,7 +283,7 @@ def test_a_preset_the_owner_named_is_not_described_as_ours_and_says_whose_login_
 
 @drawn
 def test_a_refused_sign_in_shows_its_reason(person, owned):
-    repo, p = configured(owned)
+    repo, p = configured(owned); team.apply(p.state, "claude")
     who = person(repo, signed=False)
     (who.tmp / "bin/claude").write_text("#!/bin/sh\nexit 1\n")
     who.sees("Connect your Claude account"); time.sleep(1)

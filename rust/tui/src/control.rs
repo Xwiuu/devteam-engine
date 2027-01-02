@@ -62,10 +62,15 @@ pub enum Do {
     Attach,
     Show(usize),
     Refresh,
-    /// Open the guided setup; leave one of its questions for later; choose the roles one by one.
+    /// Open the guided setup; choose the whole team again.
     Guide,
-    Skip,
-    Custom,
+    Pick,
+    /// Put a provider and a model in one role of the team being chosen: as its first choice, or as its substitute (None: nobody).
+    Seat(String, bool, Option<(String, String)>),
+    /// Begin the choice from this team.
+    Crew(Value),
+    /// The team as it was chosen becomes that of the project; `true`: and of every new one.
+    Use(bool),
     /// Show what a mission would start with; send it; go back to its text.
     Review,
     Send,
@@ -125,6 +130,7 @@ pub fn tip(what: &Do) -> String {
         Do::NewProject => "asks for a folder, then runs: dte new ...".into(),
         Do::Open(_) => "opens it here; the team of this project keeps working".into(),
         Do::Menu(..) => "shows the choices".into(),
+        Do::Seat(..) | Do::Crew(_) => "changes the team on the screen; nothing is used before you say so".into(),
         Do::Attach => "opens the agent's own screen in Herdr".into(),
         _ => String::new(),
     }
@@ -235,6 +241,119 @@ pub fn named(s: &Value) -> String {
     }
 }
 
+/// The team of this project, or the one a new project begins with.
+pub fn crew(setup: &Value) -> &Value {
+    let set = |k: &str| setup[k].as_object().is_some_and(|t| !t.is_empty());
+    &setup[if set("team") || !set("default_team") { "team" } else { "default_team" }]
+}
+
+fn provider<'a>(setup: &'a Value, id: &str) -> &'a Value {
+    list(setup, "providers").iter().find(|p| p["id"] == id).unwrap_or(&Value::Null)
+}
+
+/// A seat in the words of a person: "Claude Code, opus".
+pub fn called(setup: &Value, seat: &Value) -> String {
+    let (id, model) = (text(seat, "provider"), text(seat, "model"));
+    let label = text(provider(setup, &id), "label");
+    format!("{}{}{model}", if label.is_empty() { id } else { label }, if model.is_empty() { "" } else { ", " })
+}
+
+/// How a provider stands, in the words of `dte setup --json`.
+pub fn standing(setup: &Value, id: &str) -> String {
+    Some(text(provider(setup, id), "state")).filter(|s| !s.is_empty()).unwrap_or_else(|| "N/A".into())
+}
+
+/// Every provider of this computer under its state, a line for each state.
+pub fn standings(setup: &Value) -> Vec<String> {
+    ["Ready", "Login required", "Restricted", "Unavailable", "Not installed"]
+        .iter()
+        .filter_map(|state| {
+            let who: Vec<String> = list(setup, "providers").iter().filter(|p| p["state"] == *state && p["id"] != "ollama").map(|p| text(p, "label")).collect();
+            (!who.is_empty()).then(|| format!("{state}: {}", who.join(", ")))
+        })
+        .collect()
+}
+
+/// Who may sit in one role of the team being chosen, each with its state. Who cannot says why.
+pub fn candidates(setup: &Value, role: &str, seat: &Value) -> Vec<(String, Do)> {
+    let works = strings(setup, "working").iter().any(|r| r == role);
+    let who = |first: bool| -> Vec<(String, Do)> {
+        let there = list(setup, "providers").iter().filter(|p| p["id"] != "ollama" && (first || p["id"] != seat["provider"]));
+        there
+            .map(|p| {
+                let (id, label, state, why) = (text(p, "id"), text(p, "label"), text(p, "state"), text(p, "why"));
+                let fullest = list(p, "windows").iter().filter_map(|w| Some((w["used_percent"].as_f64()?, text(w, "name")))).max_by(|a, b| a.0.total_cmp(&b.0));
+                let used = fullest.map(|(n, w)| format!("  {n:.0}% of its {w} limit used")).unwrap_or_default();
+                let attended = text(p, "attended");
+                let refused = if matches!(state.as_str(), "Not installed") || state == "Unavailable" && list(p, "windows").is_empty() {
+                    why
+                } else if !attended.is_empty() && (works || !first) {
+                    attended
+                } else {
+                    String::new()
+                };
+                let what = if refused.is_empty() {
+                    let sit = |m: &str| Do::Seat(role.into(), first, Some((id.clone(), m.into())));
+                    let models = strings(p, "models");
+                    let mut of: Vec<(String, Do)> = models.iter().map(|m| (m.clone(), sit(m))).collect();
+                    of.insert(0, ("the model its own CLI chooses".into(), sit("")));
+                    if models.is_empty() {
+                        sit("")
+                    } else {
+                        Do::Menu(format!("{label}: which model?"), of)
+                    }
+                } else {
+                    Do::Say(format!("{label} cannot be chosen here"), refused)
+                };
+                (format!("{label:<14} {state}{used}"), what)
+            })
+            .collect()
+    };
+    let mut out = who(true);
+    out.push(("Substitute, when the first cannot work ...".into(), Do::Menu(format!("{role}: who takes over?"), who(false))));
+    if !list(seat, "fallback").is_empty() {
+        out.push(("No substitute".into(), Do::Seat(role.into(), false, None)));
+    }
+    out
+}
+
+/// The team with one seat changed.
+pub fn seated(mut crew: Value, role: &str, first: bool, seat: Option<(String, String)>) -> Value {
+    let new = seat.map(|(p, m)| serde_json::json!({"provider": p, "model": if m.is_empty() { Value::Null } else { m.into() }}));
+    let now = &mut crew[role];
+    let mut rest = list(now, "fallback").to_vec();
+    match new {
+        Some(s) if first => {
+            rest.retain(|f| f["provider"] != s["provider"]);
+            *now = s;
+        }
+        s => rest = s.into_iter().collect(),
+    }
+    now["fallback"] = rest.into();
+    crew
+}
+
+/// What a team needs the person to agree to, in sentences; empty when there is nothing to accept.
+pub fn accepted(setup: &Value, crew: &Value) -> Vec<String> {
+    let seats = || crew.as_object().into_iter().flatten().flat_map(|(_, s)| std::iter::once(s).chain(list(s, "fallback")));
+    let of = |keep: &dyn Fn(&Value) -> bool| {
+        let named = list(setup, "providers").iter().filter(|p| keep(p) && seats().any(|s| s["provider"] == p["id"]));
+        named.map(|p| text(p, "label")).collect::<Vec<_>>().join(", ")
+    };
+    let mut out = vec![];
+    let seen = of(&|p| text(p, "protection") != "brokered");
+    if !seen.is_empty() {
+        out.push(format!("{seen}: the agents that use it can read its login."));
+    }
+    let over: Vec<String> = (crew.as_object().into_iter().flatten())
+        .flat_map(|(r, s)| list(s, "fallback").iter().map(move |f| format!("{} for {}", called(setup, f), r.to_lowercase().replace('_', " "))))
+        .collect();
+    if !over.is_empty() {
+        out.push(format!("Substitutes take over by themselves: {}.", over.join("; ")));
+    }
+    out
+}
+
 /// What may be changed in one role. The command refuses what the rules refuse; nothing is decided here.
 pub fn role_menu(setup: &Value, role: &str) -> Vec<(String, Do)> {
     let now = &setup["team"][role];
@@ -247,21 +366,21 @@ pub fn role_menu(setup: &Value, role: &str) -> Vec<(String, Do)> {
     };
     let (mut choose, mut add) = (vec![], vec![]);
     let kept: Vec<String> = rest.iter().map(seat).collect();
-    let provider = |s: &str| s.split(':').next().unwrap_or("").to_string();
+    let of = |s: &str| s.split(':').next().unwrap_or("").to_string();
     let exposed = |id: &str| list(setup, "providers").iter().any(|p| text(p, "id") == id && text(p, "protection") != "brokered");
     for p in list(setup, "providers").iter().filter(|p| p["installed"] == true) {
         let (id, models) = (text(p, "id"), strings(p, "models"));
-        let note = if p["ready"] == true { String::new() } else { format!("  [{}]", text(p, "why")) };
+        let note = if p["ready"] == true { String::new() } else { format!("  [{}]", text(p, "state")) };
         let new = exposed(&id) && p["authorized"] != true;
-        let seen = if exposed(&id) { "  (its login is visible to the agent; cost not limited)" } else { "" };
+        let seen = if exposed(&id) { "  (its login is visible to the agent)" } else { "" };
         for s in std::iter::once(id.clone()).chain(models.iter().map(|m| format!("{id}:{m}"))) {
-            let others: Vec<String> = kept.iter().filter(|k| provider(k) != id).cloned().collect();
+            let others: Vec<String> = kept.iter().filter(|k| of(k) != id).cloned().collect();
             // the first use of a login that an agent can read is a decision of its own
             let agreed = |job| if new { Do::Confirm(format!("Let {s} work in this project? {}: {EXPOSED}", text(p, "label")), job) } else { Do::Job(job) };
             choose.push((format!("{s}{seen}{note}"), agreed(given(&s, &others, false))));
-            if provider(&first) != id {
+            if of(&first) != id {
                 let all: Vec<String> = others.into_iter().chain([s.clone()]).collect();
-                if exposed(&id) && !exposed(&provider(&first)) {
+                if exposed(&id) && !exposed(&of(&first)) {
                     let warn = format!("{s} keeps its login where the agent can read it, and {first} does not. Accept every substitute of {role} taking over by itself?");
                     add.push((format!("{s}, taking over by itself{note}"), Do::Confirm(warn, given(&first, &all, true))));
                     add.push((format!("{s}, listed but never by itself{note}"), agreed(given(&first, &all, false))));
@@ -293,6 +412,9 @@ pub fn provider_menu(p: &Value) -> Vec<(String, Do)> {
         let said = format!("{label} is not installed on this computer. Install it as its maker says, then choose Look again. Your team works without it.");
         return vec![(format!("{label} is not installed: what to do"), Do::Say(label, said))];
     }
+    if p["state"] != "Ready" && !text(p, "why").is_empty() {
+        out.push((format!("{}: why", text(p, "state")), Do::Say(label.clone(), text(p, "why"))));
+    }
     if id == "codex" && p["signed_in"] == false {
         let said = "Codex keeps one sign-in, your own. Run `codex login` in another terminal, come back and choose Look again.\nDTE shows that file to the agents that use Codex, read-only.";
         out.push((format!("Sign in to {label}: how"), Do::Say(label.clone(), said.into())));
@@ -312,25 +434,40 @@ pub fn provider_menu(p: &Value) -> Vec<(String, Do)> {
     out
 }
 
-const EXPOSED: &str = "the agents can read its login, and its cost is neither measured nor limited.";
+const EXPOSED: &str = "the agents that use it can read its login.";
+
+/// The saved teams by name; those of one provider alone say so.
+pub fn teams(setup: &Value) -> Vec<(String, String, Value)> {
+    let only = |t: &Value| {
+        let mut who: Vec<String> =
+            t.as_object().into_iter().flatten().flat_map(|(_, s)| std::iter::once(s).chain(list(s, "fallback"))).map(|s| text(s, "provider")).collect();
+        who.sort();
+        who.dedup();
+        if who.len() == 1 {
+            format!("  ({} in every role)", text(provider(setup, &who[0]), "label"))
+        } else {
+            String::new()
+        }
+    };
+    setup["presets"].as_object().into_iter().flatten().map(|(n, t)| (n.clone(), format!("{n}{}", only(t)), t.clone())).collect()
+}
 
 pub fn presets(setup: &Value) -> Vec<(String, Do)> {
-    let mut out: Vec<(String, Do)> = strings(setup, "presets")
-        .into_iter()
-        .map(|n| {
-            let seen = strings(&setup["exposes"], &n).join(", ");
-            let seen = if seen.is_empty() { seen } else { format!(" {seen}: {EXPOSED}") };
-            let named = list(setup, "quick").iter().find(|q| text(q, "id") == n).map(|q| format!("{}  {}", text(q, "label"), text(q, "about")));
-            (
-                named.unwrap_or_else(|| n.clone()),
-                Do::Confirm(format!("Replace the team of this project by the preset {n}?{seen}"), Job::new("change the team", &["team", "preset", &n])),
-            )
-        })
-        .collect();
-    if setup["team"].as_object().is_some_and(|t| !t.is_empty()) {
-        out.push(("Save this team as a preset ...".into(), Do::Ask("name of the preset".into(), Job::new("save the preset", &["team", "keep"]))));
-        out.push(("Back to Claude in every role".into(), Do::Confirm("Forget the team of this project?".into(), Job::new("clear the team", &["team", "clear"]))));
+    let mut out: Vec<(String, Do)> = vec![("Choose the whole team again ...".into(), Do::Pick)];
+    let set = |k: &str| setup[k].as_object().is_some_and(|t| !t.is_empty());
+    if set("team") {
+        let warn = "Begin every new project with this team? What you accepted here about logins and substitutes holds there too.";
+        out.push(("Save as default team, for every new project".into(), Do::Confirm(warn.into(), Job::new("save the default team", &["team", "default", "save"]))));
+        out.push(("Save this team under a name ...".into(), Do::Ask("name of the team".into(), Job::new("save the team", &["team", "keep"]))));
     }
+    if set("default_team") {
+        out.push(("No default team for new projects".into(), Do::Job(Job::new("forget the default team", &["team", "default", "clear"]))));
+    }
+    out.extend(teams(setup).into_iter().map(|(n, label, _)| {
+        let seen = strings(&setup["exposes"], &n).join(", ");
+        let seen = if seen.is_empty() { seen } else { format!(" {seen}: {EXPOSED}") };
+        (format!("Use {label}"), Do::Confirm(format!("Replace the team of this project by {n}?{seen}"), Job::new("change the team", &["team", "preset", &n])))
+    }));
     out
 }
 
@@ -360,18 +497,18 @@ pub fn simulated() -> Value {
   {"id":"commit","title":"First commit","state":"done","detail":"simulated"},
   {"id":"trust","title":"Trust","state":"done","detail":"simulated: agents may run this repository's code, confined"},
   {"id":"tests","title":"Tests","state":"done","detail":"simulated: python"},
-  {"id":"login","title":"Claude sign-in","state":"done","detail":"simulated"},
   {"id":"team","title":"Team","state":"done","detail":"simulated: 2 providers in 9 roles"},
-  {"id":"budget","title":"Spending limit","state":"done","detail":"simulated: US$ 0.5. Not covered: codex, whose cost DTE cannot measure or limit"}],
+  {"id":"login","title":"Claude sign-in","state":"done","detail":"simulated"},
+  {"id":"plan","title":"Subscription only","state":"done","detail":"simulated: plans only, no API key and no credits"}],
  "providers":[
-  {"id":"claude","label":"Claude Code","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"brokered","evidence":"simulated","spending":"measured; stops at US$ 0.5"},
-  {"id":"codex","label":"Codex","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"exposed","evidence":"simulated","spending":"US$ not measured, no limit (tokens as it reports)"}],
+  {"id":"claude","label":"Claude Code","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"brokered","evidence":"simulated","state":"Ready","plan":"pro","models":["opus","sonnet"]},
+  {"id":"codex","label":"Codex","installed":true,"signed_in":true,"ready":true,"authorized":true,"protection":"exposed","evidence":"simulated","state":"Ready","plan":"plus"}],
  "roles":["CTO","PRINCIPAL_ENGINEER","REVIEWER","DEVELOPERS","DEVOPS","QA","SECURITY","RELEASE","RESEARCH_LEAD"],
- "origin":"project","cap":0.5,"team":{"CTO":{"provider":"claude","model":"opus"},"PRINCIPAL_ENGINEER":{"provider":"claude","model":"sonnet"},"REVIEWER":{"provider":"claude","model":"sonnet"},
+ "working":["CTO","PRINCIPAL_ENGINEER","REVIEWER","DEVELOPERS","RESEARCH_LEAD"],"origin":"project","team":{"CTO":{"provider":"claude","model":"opus"},"PRINCIPAL_ENGINEER":{"provider":"claude","model":"sonnet"},"REVIEWER":{"provider":"claude","model":"sonnet"},
   "DEVELOPERS":{"provider":"claude","model":"haiku","fallback":[{"provider":"codex","model":null,"accepted":true}]},"DEVOPS":{"provider":"claude","model":"sonnet"},
   "QA":{"provider":"codex","model":null},"SECURITY":{"provider":"claude","model":"sonnet"},"RELEASE":{"provider":"codex","model":null},
   "RESEARCH_LEAD":{"provider":"claude","model":"sonnet"}},
- "presets":["claude","multi-provider"],"projects":[]}"#,
+ "presets":{"claude":{"CTO":{"provider":"claude","model":"opus"}}},"projects":[]}"#,
     )
     .unwrap_or_default()
 }

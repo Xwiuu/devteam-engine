@@ -1,7 +1,7 @@
 //! What one Claude Code session consumed: tokens from its transcript, and what the CLI itself says through the
 //! documented status line (https://code.claude.com/docs/en/statusline). Both are written by the agent: untrusted.
 use crate::json::{self, clean, Value};
-use crate::prices::{cost, Usage};
+use crate::usage::Usage;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -42,8 +42,6 @@ pub struct Session {
     /// Did anybody report tokens? If not, `total` says nothing.
     pub counted: bool,
     pub responses: usize,
-    /// None: nobody reported a cost and no public price is known here.
-    pub usd: Option<f64>,
     pub tools: Vec<(String, usize)>,
     pub last_tool: String,
     pub limits: Vec<Limit>,
@@ -163,12 +161,11 @@ impl Sessions {
         let mut s = Session { provider: "claude".into(), ..Default::default() };
         for t in transcripts.iter() {
             s.responses += t.messages.len();
-            for (model, u) in t.messages.values() {
+            for (_, u) in t.messages.values() {
                 s.total.input += u.input;
                 s.total.output += u.output;
                 s.total.cache_write += u.cache_write;
                 s.total.cache_read += u.cache_read;
-                s.usd = Some(s.usd.unwrap_or(0.0) + cost(model, u));
             }
             for (name, n) in &t.tools {
                 match s.tools.iter_mut().find(|(x, _)| x == name) {
@@ -231,7 +228,6 @@ fn headless(provider: &str, r: &Value, at: f64) -> Session {
             Usage::default()
         },
         responses: r["responses"].as_u64().unwrap_or(0) as usize,
-        usd: r["cost_usd"].as_f64().filter(|c| c.is_finite() && *c >= 0.0),
         tools: r["tools"].as_object().into_iter().flatten().take(64).map(|(k, v)| (clean(k), v.as_u64().unwrap_or(0) as usize)).collect(),
         last_tool: json::text(r, "last_tool"),
         limits: (r["limits"].as_array().into_iter().flatten().take(16))
@@ -336,10 +332,10 @@ mod tests {
         .unwrap();
         std::fs::write(kept.join("c-2.json"), r#"{"asked_model":"m","state":"RUNNING"}"#).unwrap();
         let s = Sessions::default().read(&state, "c-1").unwrap();
-        assert_eq!((s.provider.as_str(), s.context_percent, s.total.output, s.usd, s.limits.len()), ("codex", Some(25.0), 4, None, 1));
+        assert_eq!((s.provider.as_str(), s.context_percent, s.total.output, s.limits.len()), ("codex", Some(25.0), 4, 1));
         assert_eq!((s.state.as_str(), s.error.as_str(), s.tools.len()), ("FAILED", "quota", 1));
         let s = Sessions::default().read(&state, "c-2").unwrap();
-        assert_eq!((s.model.as_str(), s.context, s.usd, s.responses, s.counted), ("m", None, None, 0, false));
+        assert_eq!((s.model.as_str(), s.context, s.responses, s.counted), ("m", None, 0, false));
         std::fs::remove_dir_all(state).unwrap();
     }
 }

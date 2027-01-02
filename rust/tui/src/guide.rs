@@ -1,8 +1,8 @@
 //! What a person meets first: the guided setup, one question at a time; what the middle of the Overview says now and the buttons
 //! under it; and what is shown before a mission goes. Everything is read from `dte setup --json` and the world; nothing is decided here.
 use crate::app::{App, SETUP, TEAM};
-use crate::control::{self, list, named, Do, Job, Purpose};
-use dte_core::json::{text, Value};
+use crate::control::{self, accepted, called, candidates, list, named, standing, standings, Do, Job, Purpose};
+use dte_core::json::{strings, text, Value};
 
 pub struct Choice {
     pub label: String,
@@ -37,20 +37,6 @@ fn choice(label: &str, about: impl Into<String>, what: Do) -> Choice {
     Choice { label: label.into(), about: about.into(), what }
 }
 
-fn usd(n: &str) -> Do {
-    Do::Job(Job::new("set the spending limit", &["policy", "set", "api_max_usd", n]))
-}
-
-/// The providers of this computer in one line each, as they are: nothing is allowed or signed in from here.
-fn detected(setup: &Value) -> String {
-    let said = |p: &Value| {
-        let state = if p["ready"] == true { "ready".into() } else { text(p, "why") };
-        let used = if p["authorized"] == true { "" } else { ", not used in this project" };
-        format!("{}: {state}{used}", text(p, "label"))
-    };
-    list(setup, "providers").iter().filter(|p| p["installed"] == true).map(said).collect::<Vec<_>>().join("\n")
-}
-
 /// `{role: "claude:opus"}` turned around: who does what, a line for each model.
 pub fn grouped(seats: &[(String, String)]) -> Vec<String> {
     let mut by: Vec<(&str, Vec<String>)> = vec![];
@@ -64,65 +50,79 @@ pub fn grouped(seats: &[(String, String)]) -> Vec<String> {
     by.into_iter().map(|(seat, roles)| format!("{seat}: {}", roles.join(", "))).collect()
 }
 
-fn presets(setup: &Value) -> Page {
-    let mut choices: Vec<Choice> = list(setup, "quick")
-        .iter()
-        .map(|q| {
-            let (id, label) = (text(q, "id"), text(q, "label"));
-            let seats: Vec<_> = q["seats"].as_object().into_iter().flatten().map(|(r, s)| (r.clone(), s.as_str().unwrap_or("").to_string())).collect();
-            let about = format!(
-                "{}\n{}\n{}\nClaude only: the one provider whose cost DTE can measure and stop. The first session tells whether your plan has each model.",
-                text(q, "about"),
-                grouped(&seats).join("\n"),
-                text(q, "prices")
-            );
-            let shown = if id == "balanced" { format!("{label} (recommended)") } else { label };
-            choice(&shown, about, Do::Job(Job::new("choose the team", &["team", "preset", &id])))
-        })
-        .collect();
-    let about = format!("Provider, model and substitutes for each role, one by one. Found on this computer:\n{}", detected(setup));
-    choices.push(choice("Custom", about, Do::Custom));
-    Page {
-        key: "quick".into(),
-        ask: "How should your team work?".into(),
-        why: "Each role can have its own model. Start with a preset: you can change any role later, and save your own.".into(),
-        now: String::new(),
-        first: choices.iter().position(|c| c.label.ends_with("(recommended)")).unwrap_or(0),
-        choices,
+/// What a role is for, for somebody who never had a team.
+fn about(role: &str) -> &'static str {
+    match role {
+        "CTO" => "Understands your mission, asks you what is unclear, and decides at the end. It deserves the strongest model.",
+        "PRINCIPAL_ENGINEER" => "Plans the tasks and puts the finished ones together.",
+        "REVIEWER" => "Reads every delivery with fresh eyes. Another company's model sees what the author's does not.",
+        "DEVELOPERS" => "Write the code, up to six at a time. They use the most of a plan, so a substitute is worth having.",
+        "RESEARCH_LEAD" => "Answers technical questions with evidence. It works only when you ask one.",
+        _ => "Looks and advises when you open its terminal. The gate itself is always the tests DTE runs.",
     }
 }
 
-fn limit() -> Page {
-    let about = "When calls to Claude reach it, they stop until you raise it.";
-    let ask = Job::new("set the spending limit", &["policy", "set", "api_max_usd"]);
-    Page {
-        key: "limit".into(),
-        ask: "How much may this project spend?".into(),
-        why: "Counted at Claude's public list price: with a subscription it is an estimate, not a bill. The real missions on record, all small and most of them not finished, used US$ 0.09 to 0.49 of Claude."
-            .into(),
-        now: String::new(),
-        choices: vec![
-            choice("US$ 1", about, usd("1")),
-            choice("US$ 5", about, usd("5")),
-            choice("US$ 20", about, usd("20")),
-            choice("Another amount ...", about, Do::Ask("US$ for the whole project, such as 2.50".into(), ask)),
-            choice("No limit", "Nothing stops the spending but your plan's own limits. You can set one at any time.", Do::Skip),
-        ],
-        first: 1,
+fn words(role: &str) -> String {
+    match role {
+        "CTO" | "QA" => role.into(),
+        "DEVOPS" => "DevOps".into(),
+        _ => role.split('_').map(|w| format!("{}{}", &w[..1], w[1..].to_lowercase())).collect::<Vec<_>>().join(" "),
     }
+}
+
+/// Who should be on the team: every role with its provider, model and substitute, as they will be used. Enter on one changes it.
+fn team(app: &App, setup: &Value) -> Page {
+    let (crew, roles) = (&app.crew, strings(setup, "roles"));
+    let mut choices = vec![];
+    if crew.as_object().is_some_and(|t| !t.is_empty()) {
+        let agreed = accepted(setup, crew);
+        let agreed = if agreed.is_empty() { String::new() } else { format!("\n{}", agreed.join("\n")) };
+        choices.push(choice("Use this team", format!("For this project.{agreed}"), Do::Use(false)));
+        choices.push(choice("Save as default team", format!("For this project, and every new one begins with it.{agreed}"), Do::Use(true)));
+        for role in &roles {
+            let seat = &crew[role.as_str()];
+            let id = text(seat, "provider");
+            let then: Vec<String> = list(seat, "fallback").iter().map(|f| format!(", then {}", called(setup, f))).collect();
+            let state = Some(standing(setup, &id)).filter(|s| s != "Ready").map(|s| format!("  [{s}]")).unwrap_or_default();
+            let label = format!("{:<19} {}{}{state}", words(role), called(setup, seat), then.concat());
+            choices.push(choice(&label, about(role), Do::Menu(format!("{}: who does it?", words(role)), candidates(setup, role, seat))));
+        }
+    }
+    let mut from = vec![];
+    if setup["proposal"].as_object().is_some_and(|t| !t.is_empty()) {
+        from.push(("What DTE proposes for this computer".to_string(), Do::Crew(setup["proposal"].clone())));
+    }
+    from.extend(control::teams(setup).into_iter().map(|(_, label, t)| (label, Do::Crew(t))));
+    let none = choices.is_empty();
+    if !none {
+        choices.push(choice(
+            "Start from another team ...",
+            "The teams you saved, and the ones DTE comes with. Nothing is used before you say so.",
+            Do::Menu("start from which team?".into(), from),
+        ));
+    }
+    choices.push(choice("Look again at this computer", "After you installed or signed in to one of them.", Do::Refresh));
+    let why = if none {
+        "No provider here can work on a plan you already pay. Install one of them or sign in to it, then look again."
+    } else {
+        "A proposal from what this computer has. Press enter on a role to change its provider, model or substitute."
+    };
+    Page { key: "team".into(), ask: "Who should be on your team?".into(), why: why.into(), now: standings(setup).join("\n"), choices, first: 0 }
 }
 
 /// The question the person is at, and its place among all of them. None: nothing is left to ask.
 pub fn page(app: &App) -> Option<(Page, usize, usize)> {
     let s = app.setup.as_ref()?;
-    let steps: Vec<&Value> = list(s, "steps").iter().filter(|x| !matches!(text(x, "id").as_str(), "team" | "budget")).collect();
-    let origin = text(s, "origin");
-    let untouched = |v: &Value| v.as_object().is_none_or(|t| t.is_empty());
-    let begun = !text(&s["mission"], "id").is_empty() || origin == "earlier";
-    let (team, cap) = (!begun && untouched(&s["team"]) && !app.skipped[0], !begun && s["cap"].as_f64().unwrap_or(0.0) == 0.0 && !app.skipped[1]);
-    let total = steps.len() + if begun { 0 } else { 2 };
+    let steps: Vec<&Value> = list(s, "steps").iter().filter(|x| text(x, "id") != "budget" && text(x, "id") != "plan").collect();
+    let (origin, total) = (text(s, "origin"), steps.len());
+    if app.picking {
+        return Some((team(app, s), total, total));
+    }
     if let Some(n) = steps.iter().position(|x| x["state"] == "todo") {
         let step = steps[n];
+        if text(step, "id") == "team" {
+            return Some((team(app, s), n + 1, total));
+        }
         let mut choices: Vec<Choice> = control::offers(step).into_iter().map(|(label, what)| choice(&label, "", what)).collect();
         if step["elsewhere"] == true {
             choices.push(choice("Create a folder for a new project ...", "", Do::NewProject));
@@ -133,43 +133,28 @@ pub fn page(app: &App) -> Option<(Page, usize, usize)> {
         }
         if choices.is_empty() {
             choices.push(choice("Check again", "", Do::Refresh));
+        } else if text(step, "id") == "tests" {
+            choices.insert(0, choice("Look again", "After you installed what is missing, or changed the files.", Do::Refresh));
         }
         let page = Page { key: text(step, "id"), ask: text(step, "asks"), why: text(step, "why"), now: text(step, "detail"), choices, first: 0 };
         return Some((page, n + 1, total));
     }
     if origin == "earlier" {
-        let kept = list(s, "steps").iter().filter(|x| matches!(text(x, "id").as_str(), "trust" | "tests" | "budget" | "team"));
+        let kept = list(s, "steps").iter().filter(|x| matches!(text(x, "id").as_str(), "trust" | "tests" | "team"));
         let kept: Vec<String> = kept.map(|x| format!("{}: {}", text(x, "title"), text(x, "detail"))).collect();
         let mut choices = vec![choice("Keep everything and continue", "", Do::Job(Job::new("keep the settings", &["setup", "seen"])))];
-        choices.push(choice("Look at the team presets", "", Do::Menu("team presets".into(), control::presets(s))));
-        if s["cap"].as_f64().unwrap_or(0.0) == 0.0 {
-            choices.push(choice("Set a spending limit", "", Do::Menu("spending limit".into(), limits(s))));
-        }
+        choices.push(choice("Choose who does what", "", Do::Pick));
         let page = Page {
             key: "earlier".into(),
             ask: "Welcome back. This project comes from an earlier version".into(),
-            why: "Everything it had was kept, and nothing has to be set up again. If you want, each role can have its own model, and the project a spending limit."
-                .into(),
+            why: "Everything it had was kept, and nothing has to be set up again. If you want, each role can have its own provider and model.".into(),
             now: kept.join("\n"),
             choices,
             first: 0,
         };
         return Some((page, total, total));
     }
-    if team {
-        return Some((presets(s), total - 1, total));
-    }
-    cap.then(|| (limit(), total, total))
-}
-
-/// The amounts of the guided setup, for the menus.
-pub fn limits(setup: &Value) -> Vec<(String, Do)> {
-    let none = Job::new("remove the spending limit", &["policy", "set", "api_max_usd", "0"]);
-    let none = match setup["cap"].as_f64().unwrap_or(0.0) {
-        cap if cap > 0.0 => Do::Confirm(format!("Remove the limit of US$ {cap}? Nothing stops the calls to Claude then but your plan's own limits."), none),
-        _ => Do::Job(none),
-    };
-    limit().choices.into_iter().map(|c| (c.label, if c.what == Do::Skip { none.clone() } else { c.what })).collect()
+    None
 }
 
 /// What continues a mission that stopped.
@@ -257,8 +242,8 @@ pub fn now(app: &App) -> Option<Now> {
             out.buttons = w.down.iter().map(|d| (format!("Try {} again", d.0), again(&d.0))).collect();
             if w.down.iter().any(|d| d.1.contains("PROJECT_LIMIT")) {
                 out.urgent = true;
-                out.text += "\nThis project's own limit was reached: raise it, then try again.";
-                out.buttons.insert(0, ("Spending limit".into(), Do::Menu("spending limit, for the whole project".into(), limits(setup))));
+                out.text += "\nThis project's own limit of requests or tokens was reached: raise it, then try again. Your plan may have room left.";
+                out.buttons.insert(0, ("Raise the limit ...".into(), Do::Menu("the limit of this project".into(), ceilings(w.caps))));
             }
         }
         _ => {
@@ -284,6 +269,17 @@ pub fn now(app: &App) -> Option<Now> {
     Some(out)
 }
 
+/// A project's own ceilings, which keep a loop from eating a whole plan: twice as high, or none.
+fn ceilings((requests, tokens): (Option<u64>, Option<u64>)) -> Vec<(String, Do)> {
+    let set = |r: u64, t: u64| {
+        let then = Job::new("raise the limit of tokens", &["policy", "set", "api_max_tokens", &t.to_string()]);
+        Do::Job(Job { then: Some(Box::new(then)), ..Job::new("raise the limit of requests", &["policy", "set", "api_max_requests", &r.to_string()]) })
+    };
+    let (r, t) = (requests.unwrap_or(0) * 2, tokens.unwrap_or(0) * 2);
+    let shown = |n: u64| if n == 0 { "no limit of".to_string() } else { crate::fmt::count(n) };
+    vec![(format!("Twice as much: {} requests, {} tokens", shown(r), shown(t)), set(r, t)), ("None of its own: only your plan's limits".into(), set(0, 0))]
+}
+
 pub fn again(provider: &str) -> Do {
     Do::Job(Job::new(&format!("clear the pause of {provider}"), &["provider", "reset", provider]))
 }
@@ -295,37 +291,35 @@ pub fn review(app: &App) -> (Vec<(&'static str, String)>, Vec<String>) {
     let words = app.drafts[0].text();
     let first = words.trim().lines().next().unwrap_or("").to_string();
     let roles: Vec<String> = list(setup, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
-    let seats: Vec<(String, String)> = roles.iter().map(|r| (r.clone(), named(&setup["team"][r.as_str()]))).collect();
+    let crew = control::crew(setup);
+    let seats: Vec<(String, String)> = roles.iter().map(|r| (r.clone(), named(&crew[r.as_str()]))).collect();
     let used: Vec<String> = roles
         .iter()
         .flat_map(|r| {
-            let seat = &setup["team"][r.as_str()];
+            let seat = &crew[r.as_str()];
             std::iter::once(named(seat)).chain(list(seat, "fallback").iter().map(named)).collect::<Vec<_>>()
         })
         .map(|s| s.split(':').next().unwrap_or("").to_string())
         .collect();
-    let (cap, spent) = (setup["cap"].as_f64().unwrap_or(0.0), app.world.api.as_ref().and_then(|a| a.usd));
-    let so_far = spent.map(|u| format!(", US$ {u:.2} spent so far")).unwrap_or_default();
     let research = app.kind == Purpose::Research;
     let mut facts = vec![(if research { "question" } else { "mission" }, format!("{first}  ({} characters)", words.chars().count()))];
     facts.extend(grouped(&seats).into_iter().enumerate().map(|(n, l)| (if n == 0 { "team" } else { "" }, l)));
-    facts.push(("limit", if cap > 0.0 { format!("US$ {cap} for the whole project{so_far}") } else { format!("none{so_far}") }));
+    let plans = list(setup, "providers").iter().filter(|p| used.contains(&text(p, "id")) && !list(p, "windows").is_empty());
+    let plans: Vec<String> = plans
+        .map(|p| {
+            let left = list(p, "windows").iter().filter_map(|w| Some(format!("{} {:.0}%", text(w, "name"), w["used_percent"].as_f64()?)));
+            format!("{} {}", text(p, "label"), left.collect::<Vec<_>>().join(", "))
+        })
+        .collect();
+    facts.push(("used so far", if plans.is_empty() { "N/A: no provider of this team says how much of its plan is used".into() } else { plans.join("; ") }));
     let state = if app.world.controller.is_some() { "is running and takes it at once" } else { "starts now" };
     let what = if research { "to find an answer; no code is written" } else { "in a branch of its own; nothing is published" };
     facts.push(("then", format!("your team {state}, {what}")));
     let mut risks = vec![];
-    if cap == 0.0 {
-        risks.push("No spending limit: nothing stops the calls to Claude but your plan's own limits.".to_string());
-    } else if spent.is_some_and(|u| u >= cap) {
-        risks.push("The spending limit is already reached: raise it, or no agent can work.".into());
-    }
     for p in list(setup, "providers").iter().filter(|p| used.contains(&text(p, "id"))) {
         let label = text(p, "label");
         if p["ready"] != true {
-            risks.push(format!("{label} is not ready: {}.", text(p, "why")));
-        }
-        if text(p, "id") != "claude" {
-            risks.push(format!("{label}: DTE cannot measure or limit what it costs."));
+            risks.push(format!("{label} is not ready ({}): {}.", text(p, "state").to_lowercase(), text(p, "why").trim_end_matches('.')));
         }
         if text(p, "protection") != "brokered" {
             risks.push(format!("{label}: its login can be read by the agents that use it."));
@@ -378,11 +372,11 @@ pub fn next(app: &App) -> Option<(String, bool)> {
         1 => "Your team, one line each. Press a to open the real terminal of the selected one",
         2 if app.world.tasks.is_empty() => "Tasks appear here once the Principal Engineer has planned a mission",
         2 => "Select a task to see its tests, attempts and review",
-        3 => "What was used so far. The spending limit is changed on screen 9",
+        3 => "How much of each plan is used, and when it renews",
         4 => "To ask a technical question instead of building: press n, then ctrl+r",
         5 => "How the work went, and what this computer has left",
         6 => "Everything that happened, newest at the bottom. Arrows go back in time",
-        TEAM => "Select a role and press enter to choose its model, or a provider to sign in. p shows the presets",
+        TEAM => "Select a role and press enter to choose its model, or a provider to sign in. p shows saved teams",
         _ => "Select a line and press enter to change it",
     };
     Some((said.into(), false))

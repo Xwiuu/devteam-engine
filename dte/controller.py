@@ -10,7 +10,7 @@ The controller never types into a pane: work and feedback travel in launch argum
 """
 import copy, json, os, re, shlex, time, uuid
 from pathlib import Path
-from . import adaptive, identity, mission, modes, context, delivery, failure, procs, providers, quality, resources, review, router, scheduler, skills, tokens
+from . import adaptive, broker, identity, mission, modes, context, delivery, failure, procs, providers, quality, resources, review, router, scheduler, skills, subscription, tokens
 from .checkpoint import Checkpoints, integrated
 from .gitio import git, pinned, drop_worktree, GitError
 from .memory import learn, recall
@@ -29,7 +29,8 @@ RETRYING = 60                                    # after an error was given as t
 BLOCKING = (failure.QUOTA_EXHAUSTED, failure.AUTH_REQUIRED, failure.PROJECT_LIMIT)     # last until a person resets the provider
 OPERATOR = "OPERATOR"                        # a provider switch ordered by a person, not a failure
 BUDGET = "BUDGET"                            # nor is a provider that used up the budget the owner gave it
-ORDERED = (OPERATOR, BUDGET, failure.CONTEXT_EXHAUSTED, failure.PROCESS_CRASHED)      # switches that do not mark the source down
+REFUSED = "PROVIDER_REFUSED"                 # nor one that may not begin new work now: it is asked again each time
+ORDERED = (OPERATOR, BUDGET, REFUSED, failure.CONTEXT_EXHAUSTED, failure.PROCESS_CRASHED)      # switches that do not mark the source down
 PACKAGE = Path(__file__).resolve().parents[1]
 
 
@@ -129,7 +130,7 @@ class Controller:
         config, why, able = self.registry(), {}, []
         for s in seats:
             a = self.adapters[s["provider"]]
-            one = router.Candidate(a.name, config[a.name], a.capabilities, *a.availability())
+            one = router.Candidate(a.name, config[a.name], a.capabilities, *a.availability(s["model"]))
             if refused := s["refused"] or router.refusal(one, needs, down):
                 why[a.name] = refused
             else:
@@ -172,10 +173,33 @@ class Controller:
         return {n: d["class"] for n, d in self.store.load().get("down", {}).items()
                 if d["until"] is None or d["until"] > self.clock()}
 
-    def mark_down(self, name, kind):
-        until = None if kind in BLOCKING else self.clock() + COOLDOWN[kind]
-        self.store.meta(down={**self.store.load().get("down", {}), name: {"class": kind, "until": until}})
+    def mark_down(self, name, kind, model=""):
+        until = (self.renewal(name, model, fresh=True) if kind == failure.QUOTA_EXHAUSTED else None) if kind in BLOCKING else self.clock() + COOLDOWN[kind]
+        self.store.meta(down={**self.store.load().get("down", {}), name: {"class": kind, "until": until, "since": time.time(),
+                                                                      **({"model": model} if model else {}), **({"login": broker.which(broker.credential())} if name == "claude" else {})}})
         self.store.event("project", "provider-down", f"{name}: {kind}")
+
+    def renewal(self, name, model="", fresh=False):
+        """When a plan that is used up opens again, as its provider said; None when it did not: it is asked again, or a person decides."""
+        at = subscription.renews(name, self.p.state, model, fresh)
+        return at + 60 if at and at > self.clock() else None
+
+    def renewals(self):
+        """A provider may say only later until when its plan is used up, or only that there is room again; and another login has a plan of its own."""
+        for n, d in self.store.load().get("down", {}).items():
+            if d["class"] == failure.QUOTA_EXHAUSTED and (("login" in d and d["login"] != broker.which(broker.credential())) or (
+                    d["until"] is None and "since" in d and subscription.reopened(n, self.p.state, d["since"], d.get("model", "")))):
+                self.store.event("project", "provider-back", n)
+                self.reset_provider(n)
+        down = self.store.load().get("down", {})
+        found = {n: at for n, d in down.items() if d["class"] == failure.QUOTA_EXHAUSTED and d["until"] is None and (at := self.renewal(n, d.get("model", "")))}
+        if found:
+            self.store.meta(down={**down, **{n: {**down[n], "until": at} for n, at in found.items()}})
+
+    def paused(self, source, kind):
+        """What a task without a substitute waits for: the renewal of the plan, with its work kept as it is."""
+        until = self.store.load().get("down", {}).get(source, {}).get("until") if kind == failure.QUOTA_EXHAUSTED else None
+        return {"wait_until": until} if until and until > self.clock() else {}
 
     def reset_provider(self, name):
         """Operator statement that the provider works again; tasks stopped by it restart without counting a crash."""
@@ -203,7 +227,8 @@ class Controller:
         return self._routed(config, tasks, tid, t, exclude, failover)
 
     def _routed(self, config, tasks, tid, t, exclude, failover):
-        candidates = [router.Candidate(n, cfg, a.capabilities, *a.availability())
+        models = {s["provider"]: s["model"] for s in self.team("DEVELOPERS")}
+        candidates = [router.Candidate(n, cfg, a.capabilities, *a.availability(models.get(n)))
                       for n, cfg in config.items() if (a := self.adapters.get(n))]
         running, used = {}, {}
         for other in scheduler.working(tasks):
@@ -250,7 +275,10 @@ class Controller:
 
     def restart(self, tid):
         """A new execution for a task that was stopped on purpose (correction, refusal)."""
-        ok, reason = self.admit_worker(tid)
+        t = self.tasks()[tid]
+        ok, reason = self.adapter(t).availability(self.model_for(tid, t, t.get("provider") or "claude")[0])
+        if ok:                                             # otherwise `recover` finds it parked, and a substitute if there is one
+            ok, reason = self.admit_worker(tid)
         if not ok:
             return self.store.update(tid, parked=True, attention=f"not restarted: {reason}")
         self.start(tid, self.tasks()[tid])
@@ -296,6 +324,7 @@ class Controller:
         self.runtime.ensure()
         self._panes = None
         self.sweep()
+        self.renewals()
         self.permanent()
         if self.planner:
             mission.advance(self)
@@ -744,19 +773,29 @@ class Controller:
         why = t.get("held_reason") or "interrupted by operator"
         self.store.update(tid, attention=f"{why}: `dte task resume`")
 
+    def rest(self, tid, t, kind, why):
+        """Nobody takes its place now. When the plan says when it renews, the worker ends, its files stay as they are, and `recover` resumes it then."""
+        until = self.paused(t.get("provider") or "claude", kind)
+        if until and (left := self.stop_unit(f"w-{tid}", self.adapter(t))):
+            return self.store.update(tid, attention=f"process will not die: {[p.pid for p in left]}")
+        self.store.update(tid, failure=kind, attention=f"{kind}: {why}", **until)
+
+    def spare(self, tid, t, source):
+        """Could another provider of the owner's take this task over now?"""
+        return t.get("failovers", 0) < self.budgets().get("max_failovers", MAX_FAILOVERS) and bool(self.choose(tid, t, {source}, True)[0])
+
     def failover(self, tid, t, kind):
         """Move a task to another provider: same task, branch and worktree; context rebuilt, never a resume."""
         source = t.get("provider") or "claude"
         if kind not in ORDERED and self.down().get(source) != kind:
-            self.mark_down(source, kind)
+            self.mark_down(source, kind, self.model_for(tid, t, source)[0] or "")
         if t.get("failovers", 0) >= self.budgets().get("max_failovers", MAX_FAILOVERS):
-            return self.store.update(tid, failure=kind, attention=f"{kind}: failover limit reached")
+            return self.rest(tid, t, kind, "failover limit reached")
         target, why = self.choose(tid, t, exclude={source}, failover=True)
         if not target and kind == failure.CONTEXT_EXHAUSTED:
             target = source                     # a new conversation, rebuilt from the records, is short again
         if not target:
-            return self.store.update(tid, failure=kind, attention=f"{kind}: no provider to fail over to "
-                                     f"({'; '.join(f'{n}: {w}' for n, w in why.items()) or 'none configured'})")
+            return self.rest(tid, t, kind, f"no provider to fail over to ({'; '.join(f'{n}: {w}' for n, w in why.items()) or 'none configured'})")
         ok, reason = self.admit_worker(tid)
         if not ok:
             return self.store.update(tid, failure=kind, attention=f"{kind}: not replaced: {reason}")
@@ -783,6 +822,8 @@ class Controller:
         parked, agent, source = t.get("parked", False), self.adapter(t), t.get("provider") or "claude"
         if until := t.get("wait_until"):
             if self.clock() < until:
+                if t.get("failure") == failure.QUOTA_EXHAUSTED and self.spare(tid, t, source):      # a substitute that was not there before
+                    self.failover(tid, t, failure.QUOTA_EXHAUSTED)
                 return
             self.store.update(tid, wait_until=None, waits=t.get("waits", 0) + 1, parked=True)
             parked, t = True, self.tasks()[tid]
@@ -812,6 +853,11 @@ class Controller:
             if parked:                        # stopped on purpose and the provider disabled: that is the order
                 return self.failover(tid, t, OPERATOR)
             return self.store.update(tid, attention=f"not restarted: {source} is no longer authorized")
+        able, why = agent.availability(self.model_for(tid, t, source)[0])
+        if not able:                                       # what was true when it was chosen may not be now: a plan near its limit, credits in the account
+            if self.spare(tid, t, source):
+                return self.failover(tid, t, REFUSED)
+            return self.store.update(tid, parked=True, attention=f"waiting: {source}: {why}")
         ok, reason = self.admit_worker(tid)
         if not ok:
             return self.store.update(tid, attention=f"not restarted: {reason}")
@@ -828,7 +874,12 @@ class Controller:
 
     def replace(self, tid, t):
         """Same task and professional identity, new execution: fresh session, context rebuilt from the records."""
-        ok, reason = self.admit_worker(tid)
+        source, other = t.get("provider") or "claude", {}
+        ok, reason = self.adapter(t).availability(self.model_for(tid, t, source)[0])
+        if not ok and self.spare(tid, t, source):
+            ok, other = True, {"provider": self.choose(tid, t, {source}, True)[0], "failovers": t.get("failovers", 0) + 1}
+        if ok:
+            ok, reason = self.admit_worker(tid)
         if not ok:
             return self.store.update(tid, attention=f"not replaced: {reason}")
         number = t.get("replaced", 0) + 1
@@ -839,7 +890,9 @@ class Controller:
             self.retire_reviewer()
         self.store.drop_handoff(tid)
         (self.store.outbox(tid) / "blocked.json").unlink(missing_ok=True)
-        self.store.update(tid, replace=False, stuck="", blocked="", replaced=number, snapshot=ref, session=str(uuid.uuid4()), review="",
+        if other:
+            self.store.event(tid, "fallback", f"{source} -> {other['provider']}: {REFUSED}")
+        self.store.update(tid, **other, replace=False, stuck="", blocked="", replaced=number, snapshot=ref, session=str(uuid.uuid4()), review="",
                           delivery="NONE", review_attempts=0, rounds=0)
         self.record()
         self.start(tid, self.tasks()[tid])
@@ -1017,7 +1070,7 @@ class Controller:
         said = agent.failed_at(session)
         patient = self.clock() - said > RETRYING if said else self.clock() - since > self.stall_s
         if kind in BLOCKING or (kind in COOLDOWN and (not alive or patient)):
-            self.mark_down(self.provider_of(session), kind)
+            self.mark_down(self.provider_of(session), kind, agent.model or "")
             return True
         return False
 

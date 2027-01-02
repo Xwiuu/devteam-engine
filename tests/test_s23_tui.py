@@ -58,7 +58,7 @@ def screen():
 def test_keys_mouse_resize_and_a_clean_exit(screen):
     s = screen("--demo")
     s.until("DEMO")
-    s.send("4"); s.until("list price")
+    s.send("4"); s.until("your plans")
     s.send("?"); s.until("everywhere")
     s.send(b"\x1b"); time.sleep(.3)
     assert s.p.poll() is None                                   # escape closed the help, not the program

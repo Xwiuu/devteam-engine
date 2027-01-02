@@ -37,7 +37,7 @@ class Adapter:
         lines = r.stdout.strip().splitlines()
         return lines[-1] if r.returncode == 0 and lines else None
 
-    def availability(self):
+    def availability(self, model=None):
         """Installed or not. Login is not probed (it would mean reading credentials): it fails at run time."""
         return (True, "") if self.discover() else (False, "not installed")
 
@@ -101,7 +101,7 @@ class Spec(NamedTuple):
 KIMI_TERMS = ("the vendor allows Kimi Code subscriptions for interactive use only "
               "(https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html): a person has to be at its terminal")
 SPECS = {
-    "claude": Spec("Claude Code", BROKERED, ("api.anthropic.com",), "dte login", evidence="real", models=("opus", "sonnet", "haiku", "fable")),
+    "claude": Spec("Claude Code", BROKERED, ("api.anthropic.com",), "dte login", evidence="real", models=("opus", "sonnet", "haiku")),
     # its own login file, read-only and never renewed from here: auth.openai.com is left out on purpose, or a renewal inside would void the owner's
     "codex": Spec("Codex", EXPOSED, ("chatgpt.com",), "codex login",
                   models=("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"), account=".codex/auth.json"),
@@ -112,7 +112,7 @@ SPECS = {
     "kimi": Spec("Kimi Code", EXPOSED, ("api.kimi.ai", "auth.kimi.ai", "api.kimi.com", "auth.kimi.com"), "dte provider login kimi", KIMI_TERMS,
                  models=("kimi-code/k3.1-pro",), account=".kimi-code/credentials/*.json"),
     "opencode": Spec("OpenCode", EXPOSED, ("opencode.ai", "models.dev"), "dte provider login opencode", account=".local/share/opencode/auth.json"),
-    "kilo": Spec("Kilo Code", EXPOSED, ("api.kilo.ai", "kilo.ai", "app.kilo.ai", "models.dev"), "dte provider login kilo", account=".local/share/kilo-uts/*"),
+    "kilo": Spec("Kilo Code", EXPOSED, ("api.kilo.ai", "ai-gateway.kilo.ai", "uts.kiloapps.io", "kilo.ai", "app.kilo.ai", "models.dev"), "dte provider login kilo", account=".local/share/kilo-uts/*"),
     "ollama": Spec("Ollama", attended="it serves models and is not an agent: it cannot edit files or run commands by itself"),
 }
 
@@ -157,6 +157,9 @@ def offered(name):
                 return names[:20], "account"
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             pass
+    from . import subscription
+    if name in ("agy", "kimi") and (names := subscription.models(name)):
+        return names, "account"
     return list(SPECS[name].models), "documentation"
 
 
@@ -188,11 +191,17 @@ class Headless(Adapter):
     def has_session(self, session):
         return bool(self.native(session))
 
-    def availability(self):
+    def availability(self, model=None):
+        from . import policy, subscription                         # they read this module too
         if not self.discover():
             return False, "not installed"
+        plans = self.state and policy.load(self.state)["subscription_only"]
+        if plans and self.name in subscription.NEVER:             # a sign-in would not change it
+            return False, subscription.NEVER[self.name]
         if self.state and SPECS[self.name].account and not login(self.state, self.name):
             return False, f"not signed in: `{SPECS[self.name].onboarding}`"
+        if plans and (why := subscription.refusal(self.name, self.state, model or self.model)):
+            return False, why
         return True, ""
 
     def command(self, prompt, native, model, writable):
@@ -264,16 +273,19 @@ class Codex(Headless):
                 *(["--model", model] if model else []), *([native] if native else []), "-"], prompt
 
 
+PLAN_ONLY = json.dumps({"useG1Credits": False})          # AI credits are never spent: https://antigravity.google/docs/cli/reference
+
+
 class Agy(Headless):
     name = binary = "agy"
 
     def screen(self):
-        return ["--no-server"]
+        return ["--no-server", "--settings", PLAN_ONLY]
 
     def command(self, prompt, native, model, writable):
         extra = [x for path in writable for x in ("--add-dir", path)]
         return ["agy", "--no-server", *extra, *(["--model", model] if model else []), *(["--conversation", native] if native else []),
-                "--dangerously-skip-permissions", "--settings", json.dumps({"useG1Credits": False}), "--output-format", "stream-json", f"--print={prompt}"], ""
+                "--dangerously-skip-permissions", "--settings", PLAN_ONLY, "--output-format", "stream-json", f"--print={prompt}"], ""
 
 
 class Opencode(Headless):
@@ -338,6 +350,11 @@ def load(state):
     """{name: settings} in registry order. A broken file raises: it must not silently authorize or forbid."""
     stored = _stored(state)
     return {name: {**base, **stored.get(name, {})} for name, base in DEFAULTS.items()}
+
+
+def disabled(state):
+    """Providers somebody turned off in this project, unlike those nobody turned on."""
+    return {name for name, kept in _stored(state).items() if kept.get("authorized") is False}
 
 
 def save(state, name, **settings):

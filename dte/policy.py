@@ -7,8 +7,9 @@ from .project import holds_home
 
 DEFAULTS = {"trusted": None, "read": [], "write": [], "agent_network": False, "check_network": False,
             "memory_max_mib": 4096, "tasks_max": 512,
+            "subscription_only": True,
             "api_model": "", "api_max_requests": 500, "api_max_tokens": 20_000_000, "api_max_usd": 0}
-SWITCHES, NUMBERS = ("agent_network", "check_network"), ("memory_max_mib", "tasks_max", "api_max_requests", "api_max_tokens")
+SWITCHES, NUMBERS = ("agent_network", "check_network", "subscription_only"), ("memory_max_mib", "tasks_max", "api_max_requests", "api_max_tokens")
 TEXTS, AMOUNTS = ("api_model",), ("api_max_usd",)
 # never opened, neither directly nor through a parent directory
 PRIVATE = (".ssh", ".gnupg", ".aws", ".config", ".claude", ".claude.json", ".codex", ".docker", ".kube", ".netrc",

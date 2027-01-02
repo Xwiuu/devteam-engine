@@ -35,17 +35,22 @@ def test_an_empty_folder_reaches_the_first_mission_by_the_offered_actions(world)
     path.mkdir()
     found, steps = look(path)
     assert not found["ready"] and found["state"] == "" and steps["repository"]["state"] == "todo" and steps["commit"]["state"] == "wait"
-    for key in ("repository", "trust", "tests"):                # exactly what the screen runs
+    for key in ("repository", "trust"):                         # exactly what the screen runs
         _, steps = look(path)
-        code, out = dte(path, *steps[key]["actions"][-2 if key == "tests" else 0]["args"])
+        code, out = dte(path, *steps[key]["actions"][0]["args"])
         assert code == 0, out
     found, steps = look(path)
-    assert all(steps[k]["state"] == "done" for k in ("repository", "commit", "trust", "tests", "team")) and "no tests yet" in steps["tests"]["detail"]
+    assert steps["tests"]["state"] == "done" and "the CTO chooses the language" in steps["tests"]["detail"] and steps["team"]["state"] == "todo"
+    everybody = {r: {"provider": "claude", "model": "sonnet"} for r in found["roles"]}
+    assert dte(path, "team", "use", "-", stdin=json.dumps(everybody))[0] == 0
+    found, steps = look(path)
+    assert all(steps[k]["state"] == "done" for k in ("repository", "commit", "trust", "tests", "team"))
     assert git(path, "ls-files") == ".gitignore" and [p["repo"] for p in found["projects"]] == [str(path)]
     text = "linha 1\n" + "- item á\n" * 2000
     code, out = dte(path, "run", "--no-start", "-", stdin=text)
     assert code == 0 and "mission" in out
-    assert mission.load(Project.open(path).state)["text"].strip() == text.strip()
+    m, state = mission.load(Project.open(path).state), Project.open(path).state
+    assert m["text"].strip() == text.strip() and m["undecided"] and not profiles.load(state)
 
 
 def test_files_already_there_are_committed_only_on_the_owners_word_and_never_a_secret(world):

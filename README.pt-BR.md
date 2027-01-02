@@ -18,30 +18,30 @@ frase. A equipe especifica, planeja, programa e revisa. Depois o controlador, qu
 exato antes que qualquer coisa conte. Quem decide o merge é você.
 
 > [!WARNING]
-> **A 3.1.0rc3 é experimental.** Nela o Command Center guia você desde a primeira tela. Foi testada só com agentes simulados: nenhuma missão real rodou com ela.
-> Naquela missão, Claude e Codex trabalharam com modelos reais, e o operador precisou intervir uma vez. A entrega autônoma não está qualificada.
+> **A 3.1.0rc4 é experimental.** Ela trabalha com as assinaturas que você já tem. Uma missão real pequena foi sozinha de uma pasta vazia a um resultado aprovado, com Claude e Codex;
+> Antigravity e Kimi nunca foram testados com um modelo real. Uma missão pequena não qualifica a entrega autônoma.
 > Veja [o que está provado, simulado e pendente](docs/guide/limitations.md) (em inglês).
 
 ![O Command Center: de uma pasta vazia à primeira missão, uma pergunta por vez; depois, CTO, Principal Engineer, quatro desenvolvedores e os portões em atividade](docs/assets/demo.gif)
 
-*O Command Center no dobro da velocidade. Primeiro, o programa real numa pasta vazia, com substitutos do Claude e do Herdr. Depois, `dte tui --demo`: essa missão e os números são simulados, como as telas informam.*
+*O Command Center no dobro da velocidade. Primeiro, o programa real numa pasta vazia, com substitutos do Claude, do Codex e do Herdr. Depois, `dte tui --demo`: essa missão e os números são simulados, como as telas informam.*
 
 ## Começo rápido
 
 **Só para ver.** No Linux x86-64, a demonstração não pede instalação, conta nem modelo:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz.sha256
-sha256sum -c dte-3.1.0rc3.tar.gz.sha256 && tar xzf dte-3.1.0rc3.tar.gz
-./dte-3.1.0rc3/bin/dte-tui --demo        # q sai
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc4/dte-3.1.0rc4.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc4/dte-3.1.0rc4.tar.gz.sha256
+sha256sum -c dte-3.1.0rc4.tar.gz.sha256 && tar xzf dte-3.1.0rc4.tar.gz
+./dte-3.1.0rc4/bin/dte-tui --demo        # q sai
 ```
 
 **Para instalar.** Sem root e sem pacotes Python:
 
 ```sh
-./dte-3.1.0rc3/install.sh                # copia para ~/.local
-dte login                                 # abre o navegador; o token fica na memória
+./dte-3.1.0rc4/install.sh                # copia para ~/.local
+dte login                                 # abre o navegador, uma vez; o token fica fora do alcance dos agentes
 dte doctor                                # diz o que falta
 ```
 
@@ -51,16 +51,16 @@ O [guia de instalação](docs/guide/installation.md) (em inglês) explica cada u
 
 ## A primeira missão
 
-Comece com um projeto novo, ou com um repositório que você possa arriscar, com tudo commitado. Python, Node, Go e Rust são reconhecidos;
-para qualquer outro, [diga como testar](docs/guide/installation.md#your-repository) (em inglês). Um projeto sem testes serve: a primeira tarefa tem de trazê-los.
+Comece com um projeto novo, ou com um repositório que você possa arriscar, com tudo commitado. A linguagem, ou as várias linguagens,
+e os comandos de teste reais são [descobertos nos arquivos](docs/guide/quality.md) (em inglês). Numa pasta vazia, o CTO escolhe a partir do que você pedir. Um projeto sem testes serve: a primeira tarefa tem de trazê-los.
 
 ```sh
 mkdir meu-app && cd meu-app               # ou entre num repositório que você já tem
 dte tui
 ```
 
-O Command Center faz uma pergunta por vez: criar ou escolher o projeto, os testes, a confiança, o login, a equipe (Economy, Balanced, Maximum quality ou a sua) e um limite de gasto.
-Depois pergunta o que construir, e mostra a equipe, o limite e os riscos antes de começar. `Ctrl+P` encontra todos os comandos.
+O Command Center só pergunta o que não consegue descobrir: onde está o projeto, se você confia nele e quem está na equipe. Ele mostra os agentes que este computador tem e propõe um para cada papel;
+troque qualquer um e salve a equipe como padrão para os próximos projetos. Depois pergunta o que construir. `Ctrl+P` encontra todos os comandos.
 Escreva ou cole ali o que você quer, tecle `Ctrl+S` para ver o que vai começar, e `Enter` inicia. Se o CTO tiver uma pergunta, ela aparece ali e você responde ali.
 
 <details><summary>O mesmo com comandos</summary>
@@ -70,7 +70,6 @@ cd meu-repositorio
 dte run "Rejeite chaves desconhecidas no arquivo de configuração, com um erro claro"
                                           # na primeira vez, para e pede a sua confiança
 dte trust                                 # decisão sua: agentes podem trabalhar aqui
-dte policy set api_max_usd 0.50           # teto para o projeto inteiro, a preço de tabela
 dte run "Rejeite chaves desconhecidas no arquivo de configuração, com um erro claro"
                                           # muda este checkout para o branch mission/M1
 dte tui                                   # acompanhe a equipe
@@ -136,31 +135,37 @@ a sua credencial. As chamadas ao modelo saem por um broker local, que adiciona o
 Isto não é uma garantia: o seu código é enviado ao provedor do modelo, uma falha do kernel ou do bubblewrap anula o isolamento, e
 não houve auditoria externa. A [política de segurança](SECURITY.md) (em inglês) lista o que está e o que não está coberto.
 
-## Custo e limites
+## As suas assinaturas, e nada mais
 
-O broker interrompe as chamadas ao Claude nos seus tetos. **O custo dos outros provedores não pode ser medido nem limitado em dólares**; o Command Center
-avisa isso ao lado de cada um. Padrão por projeto: 500 chamadas, 20 milhões de tokens e **nenhum teto em dólares até você definir um**.
+O DTE trabalha com os planos em que você já entrou. **Não pede chave de API, não compra nada e não tem preço para mostrar.** Um provedor que só funcionaria com chave de API
+ou créditos pré-pagos é recusado, e a tela diz por quê.
+
+A tela Usage mostra quanto de cada plano foi usado e quando ele renova, com tokens, contexto, memória e CPU. O que o provedor não informa aparece como `N/A`.
+Nenhum trabalho novo começa com 95% de um limite usado, e as chamadas ao Claude param em 98%. Então o próximo provedor que você autorizou assume, ou o trabalho fica guardado e continua sozinho quando o plano renova.
+
+**Uma coisa só você pode garantir:** se o "extra usage" estiver ligado na sua conta Claude, desligue lá. O DTE para antes do limite e ao primeiro sinal de uso extra, mas quem decide o que é cobrado é a conta.
 
 ```sh
-dte policy set api_max_usd 0.50           # ou "Spending limit" no Command Center; estimado a preço de tabela, não é o que a assinatura cobra
-dte policy set api_model haiku            # só esta família; depois use `dte run --model haiku` (padrão: sonnet)
+dte provider list                         # quem está pronto, quem precisa de login, quem não pode ser usado e por quê
+dte policy set api_model haiku            # só esta família do Claude; depois use `dte run --model haiku` (padrão: sonnet)
 dte policy set memory_max_mib 4096        # por agente; também há limite de processos
 ```
 
-Os três tetos (`api_max_*`) valem também para a equipe em andamento, na próxima volta do controlador. As outras políticas valem a partir do próximo `dte start`: se o controlador estiver rodando, use `dte stop` antes. O mesmo vale para `--model`.
+Por padrão, um projeto também para em 500 chamadas e 20 milhões de tokens do Claude. Esses dois valem para a equipe em andamento, na próxima volta do controlador; as outras políticas, e `--model`, a partir do próximo `dte start`.
 
 ## Sua equipe, seus provedores
 
-Cada papel pode ter provedor, modelo e substitutos próprios: tela 8 do Command Center, ou `dte team`. Quando um provedor fica sem cota, falha ou
-perde o login, o próximo da sua lista continua no mesmo branch e com o mesmo trabalho. Sem equipe definida, o Claude ocupa todos os papéis.
+Cada papel tem provedor, modelo e substituto próprios: a tela Team, ou `dte team`. Quando um provedor chega ao limite, falha ou
+perde o login, o próximo da sua lista continua no mesmo branch e com o mesmo trabalho.
 
-| Provedor | Testado | Limites |
+| Provedor | Testado | No modo padrão |
 |---|---|---|
-| **Claude Code** | missões reais com versões anteriores, uma pequena com a 3.1.0rc1 | os tetos acima; os limites do seu plano aparecem quando ele os informa |
-| Codex | uma tarefa real pequena, na 3.1.0rc1; desligado até você escolher; o agente consegue ler o login que usa | os mesmos da linha abaixo |
-| Antigravity (`agy`), OpenCode, Kilo | **só simulados**; desligados até você escolher; o agente consegue ler o login que usa | agentes, memória e tokens de saída; o teto em dólar vale só para o Claude |
-| Kimi | **só simulado**; papéis de conselho, com você presente, porque os termos só permitem uso interativo | os mesmos |
-| Ollama | indisponível: serve modelos e não trabalha sozinho | nenhum |
+| **Claude Code** | missões reais, a última com a 3.1.0rc4 | um plano Claude, por `dte login` |
+| **Codex** | real, como desenvolvedor e revisor, com a 3.1.0rc4 | um plano ChatGPT, pelo login que você já tem; o agente consegue lê-lo. Recusado quando a conta tem créditos |
+| Antigravity (`agy`) | detectado e recusado de verdade; **trabalho só simulado** | precisa de um login para o DTE; os créditos pagos ficam desligados |
+| Kimi Code | detectado de verdade; **trabalho só simulado** | só DevOps, QA, Security e Release, com você presente: os termos só permitem uso interativo |
+| OpenCode, Kilo | detectados de verdade; trabalho simulado | recusados: usam chaves de API ou créditos pré-pagos |
+| Ollama | indisponível | serve modelos e não trabalha sozinho |
 
 [Provedores e equipe](docs/guide/providers.md) (em inglês) explica logins, substituição e o que não está protegido.
 
@@ -175,7 +180,8 @@ Uma execução por versão. As linhas da 3.0 são a mesma tarefa em Rust, com um
 | 3.0.0rc9 | não | 113/113 | o código estava pronto; a decisão final ficou esperando para sempre numa pergunta de permissão |
 | 3.0.0rc10 | não rodou | não rodaram | essa pergunta agora é recusada, como mostrado com o Claude Code real e um modelo falso |
 | 3.1.0rc1 | não | não havia | outra tarefa, bem menor, em Python, com Claude (Opus, Sonnet) e Codex: aprovada em 7 min, com US$ 0,49 de Claude. A primeira decisão final foi cortada por um teto de custo, e o operador trocou o modelo |
-| **3.1.0rc3** | **não rodou** | não rodaram | início guiado; só agentes simulados |
+| **3.1.0rc4** | **sim, 5 min** | não havia | de uma pasta vazia, um comando pequeno em Python, por Claude (Opus decide, Sonnet planeja) e Codex. A primeira decisão final foi NO GO por um defeito verdadeiro; ele foi corrigido e aprovado sem ninguém intervir |
+| 3.1.0rc3 | não rodou | não rodaram | início guiado; só agentes simulados |
 | 3.1.0rc2 | não rodou | não rodaram | corrige o que aquela missão revelou; só agentes simulados |
 
 Contra o Claude Code sozinho, numa única tarefa, a rc6 custou 15% menos a preço de tabela, levou 2,7 vezes mais tempo e não mostrou qualidade melhor.
@@ -184,7 +190,7 @@ Contra o Claude Code sozinho, numa única tarefa, a rc6 custou 15% menos a preç
 
 As funcionalidades estão congeladas. O que vem agora é prova, nesta ordem e sem datas:
 
-1. Uma missão real que termine sozinha com a versão atual, primeiro com o Claude e depois com cada um dos outros provedores.
+1. Missões reais maiores que terminem sozinhas, e a primeira com o Antigravity.
 2. O mesmo em outras distribuições Linux. [Relatos são bem-vindos](https://github.com/Xwiuu/devteam-engine/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 3. Uma suíte de integração que quem contribui consiga rodar.
 

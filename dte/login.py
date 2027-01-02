@@ -14,16 +14,17 @@ class Failed(ValueError): pass
 
 
 def _destination():
-    path = broker.credential()
-    if not path:
-        raise Failed("no XDG_RUNTIME_DIR here: set DTE_CLAUDE_TOKEN_FILE to a private file outside any repository")
-    if any((d / ".git").exists() for d in Path(path).absolute().parents):
+    given = os.environ.get("DTE_CLAUDE_TOKEN_FILE")
+    path = Path(given) if given else broker.stored()
+    if given and any((d / ".git").exists() for d in path.absolute().parents):
         raise Failed(f"{path} is inside a Git repository")       # said before a token exists, not after
-    return Path(path)
+    return path
 
 
 def _store(path, token):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path == broker.stored():                                 # HOME itself may be a repository: nothing here ever enters it
+        (path.parent / ".gitignore").write_text("*\n")
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as f:
@@ -34,7 +35,7 @@ def _store(path, token):
 def login(force=False, timeout=600, say=print, typed=None):
     """Store a token made for DTE; returns its path. `typed`: where a code pasted by the person is read from."""
     path = _destination()
-    if broker.read_credential(path)[0] and not force:
+    if broker.read_credential(broker.credential())[0] and not force:
         raise Failed("a token is already stored (each login creates another one-year token): use --force to replace it")
     command = os.environ.get("DTE_CLAUDE_BIN", "claude")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
@@ -65,6 +66,8 @@ def login(force=False, timeout=600, say=print, typed=None):
             # only when the output pauses or ends: half a token must not be taken for a whole one
             if (ended or not ready) and (found := TOKEN.search(text)):
                 _store(path, found.group())
+                if (earlier := broker.credential()) != path:    # the one an earlier version kept in memory would win over this one
+                    Path(earlier).unlink(missing_ok=True)
                 return path
             if not shown and not ready and (address := ADDRESS.search(text)):
                 shown = True

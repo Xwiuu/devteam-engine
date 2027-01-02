@@ -80,7 +80,7 @@ def serve(p):
             allowed = ctl.wrap.policy
             api = broker.Broker(p.state / "net/api.sock", broker.credential(), ledger=p.state / "api-usage.json",
                                 limits={"model": allowed["api_model"], "requests": allowed["api_max_requests"],
-                                        "tokens": allowed["api_max_tokens"], "usd": allowed["api_max_usd"]})
+                                        "tokens": allowed["api_max_tokens"], "usd": allowed["api_max_usd"], "plan": allowed["subscription_only"]})
             ways = egress.Ways(p.state, lambda: providers.load(p.state), providers.SPECS,
                                lambda name, host: store.event("project", "egress-refused", f"{name}: {host}"))
         while True:
@@ -89,7 +89,7 @@ def serve(p):
                     ways.sync()
                     with contextlib.suppress(OSError, ValueError):       # a ceiling the owner sets holds for the team that is running
                         now = policy.load(p.state)
-                        api.limits = {**api.limits, "requests": now["api_max_requests"], "tokens": now["api_max_tokens"], "usd": now["api_max_usd"]}
+                        api.limits = {**api.limits, "requests": now["api_max_requests"], "tokens": now["api_max_tokens"], "usd": now["api_max_usd"], "plan": now["subscription_only"]}
                 ctl.tick()
                 last = ""
             except Exception as e:                      # a failed pass must not end supervision
@@ -101,9 +101,9 @@ def serve(p):
             time.sleep(1)
 
 
-def environment_problems(cfg, limits=None):
+def environment_problems(cfg, limits=None, used=("claude",)):
     problems = [f"{tool} not found" for tool in ("git", "herdr") if not shutil.which(tool)]
-    if not shutil.which(os.environ.get("DTE_CLAUDE_BIN", "claude")):
+    if "claude" in used and not shutil.which(os.environ.get("DTE_CLAUDE_BIN", "claude")):
         problems.append("claude not found")
     if not cfg["unguarded"] and not guard.available():
         problems.append("bubblewrap cannot confine workers (install it, or start --unguarded knowing the risk)")
@@ -134,9 +134,10 @@ def cmd_start(p, args):
     strict = not cfg["unguarded"] and cfg["isolation"] == "strict"
     if not strict and mission.load(p.state):            # finished ones too: their checks run again as regressions
         raise Stop("this project had a mission, whose checks were written by a model: they only run in the strict sandbox")
-    if problems := environment_problems(cfg, allowed if strict else None):
+    if problems := environment_problems(cfg, allowed if strict else None, setup.named(team.load(p.state)) or ("claude",)):
         raise Stop("; ".join(problems))
     (p.state / "settings.json").write_text(json.dumps(cfg))
+    Store(p.state).meta(failing_roles=[], failing_why={})              # what an earlier run said of its panes is not about this one
     env = {k: v for k, v in os.environ.items() if k not in ("DTE_OWNER", "DTE_UNIT")}
     env["PYTHONPATH"] = str(PACKAGE)
     with open(p.state / "controller.log", "a") as log:
@@ -146,8 +147,9 @@ def cmd_start(p, args):
     while time.monotonic() < deadline:
         if child.poll() is not None:
             raise Stop(f"controller exited: see {p.state / 'controller.log'}")
-        if shutil.which("herdr") and {r for r, _ in ROLES} <= set(runtime.panes()):
-            print(f"started: session {p.session}; `dte attach` to open it")
+        if shutil.which("herdr") and {r for r, _ in ROLES} <= {*(open_ := runtime.panes()), *(given_up := Store(p.state).load().get("failing_why", {}))}:
+            shut = [f"{r} ({why})" for r, why in given_up.items() if r not in open_]           # whoever only advises does not hold the mission back
+            print(f"started: session {p.session}; `dte attach` to open it" + (f"; not open: {', '.join(shut)}" if shut else ""))
             return 0
         time.sleep(0.5)
     waiting = [r for r, _ in ROLES if r not in runtime.panes()]
@@ -230,7 +232,7 @@ def cmd_status(p, args):
 
 def cmd_provider(p, args):
     if args.action == "list":
-        down = Store(p.state).load().get("down", {})
+        down, reasons = Store(p.state).load().get("down", {}), []
         print(f"{'PROVIDER':10} {'PRIORITY':8} {'STATE':28} {'VERSION':28} CAPABILITIES")
         for name, cfg in providers.load(p.state).items():
             adapter = providers.adapter(name, cfg.get("model"), p.state)
@@ -239,8 +241,12 @@ def cmd_provider(p, args):
             current = entry and (entry["until"] is None or entry["until"] > time.time())
             state = (why if not installed else "not authorized" if not cfg["authorized"]
                      else f"down: {entry['class']}" if current else "ready")
+            if len(state) > 28:
+                reasons.append(f"{name}: {state}")
+                state = "unavailable, see below"
             version = (adapter.version() or "?") if cfg["authorized"] else "-"      # unauthorized CLIs are not run
             print(f"{name:10} {cfg['priority']:<8} {state:28} {version:28} {' '.join(sorted(adapter.capabilities)) or '-'}")
+        print("".join(f"\n{r}" for r in reasons), end="\n" if reasons else "")
         return 0
     if args.action == "login":
         return setup.sign_in(p.state, args.name)
@@ -254,7 +260,7 @@ def cmd_provider(p, args):
     if args.action == "enable":
         changes.update({k: v for k in providers.SETTINGS if k != "authorized" and (v := getattr(args, k)) is not None})
     providers.save(p.state, args.name, **changes)
-    team.directly(p.state, args.name)
+    team.directly(p.state, args.name, args.action == "enable")
     Store(p.state).event("project", f"provider-{args.action}", args.name)
     print(f"{args.name}: {args.action}d")
     return 0
@@ -321,11 +327,16 @@ def cmd_approve(p, args):
     return 0
 
 
-def _profile_for(p):
-    if found := bootstrap.language(p.repo):
-        return found
-    raise Stop("nothing here says how this project is tested: choose with `dte profile set python|node|go|rust`, or give your own command with "
-               "`dte setup tests --command '... \"$DTE_REPORT\"' --tests 'glob'`")
+def _detected(p):
+    """The profile the files of this project call for now; None for an empty one, whose language the CTO chooses. What the owner set stays."""
+    if (kept := profiles.load(p.state)) and not kept.get("auto"):
+        return kept
+    found = bootstrap.found(p.repo)
+    if found["ask"]:
+        raise Stop(f"{found['ask']}: say how it is tested, with `dte setup tests 'COMMAND that writes JUnit XML to \"$DTE_REPORT\" ;; GLOBS of the tests'`")
+    if found["missing"]:
+        raise Stop(f"the tests of this project cannot run on this computer yet: {found['missing']}")
+    return found["profile"]
 
 
 def cmd_team(p, args):
@@ -337,13 +348,21 @@ def cmd_team(p, args):
         team.apply(p.state, args.name)
     elif a == "keep":
         team.keep(p.state, args.name)
+    elif a == "use":
+        team.use(p.state, json.loads(sys.stdin.read() if args.file == "-" else Path(args.file).read_text()), always=args.default)
+    elif a == "default" and args.what == "clear":
+        team.forget_default(p.state)
+    elif a == "default":
+        if not (now := team.load(p.state)):
+            raise Stop("no team set in this project to keep as the default one")
+        team.use(p.state, now, always=True)
     elif a == "clear":
         team.clear(p.state)
     if a:
         Store(p.state).event("project", f"team-{a}", getattr(args, "role", getattr(args, "name", "")))
     now = team.load(p.state)
     if not now:
-        print("presets: " + ", ".join(team.presets(p.state)) + "\nno team set: Claude in every role")
+        print("presets: " + ", ".join(team.presets(p.state)) + "\nno team set: " + ("the next mission begins with your default team" if team.default(p.state) else "Claude in every role"))
         return 0
     label = lambda s: s["provider"] + (f":{s['model']}" if s["model"] else "")
     for role in team.ROLES:
@@ -355,7 +374,7 @@ def cmd_team(p, args):
         first, *rest = team.seats(p.state, args.role)
         print(f"{args.role} is {label(first)}" + "".join(f", then {label(s)}" + (" (not by itself)" if s["refused"] else "") for s in rest) + ": from the next session it starts")
     elif a:
-        print(f"team {a}: {args.name}")
+        print(f"team {a}: {getattr(args, 'name', getattr(args, 'what', ''))}".rstrip(": ") + (", and the default of your new projects" if getattr(args, "default", False) else ""))
     return 0
 
 
@@ -407,9 +426,16 @@ def cmd_run(p, args):
         raise Stop("the mission is empty")
     if len(args.text) > mission.MAX_TEXT:                       # before a branch is made for it
         raise Stop(f"a mission has at most {mission.MAX_TEXT} characters, this one has {len(args.text)}: put the rest in a file of the repository and name it")
-    if not profiles.load(p.state):
-        profiles.save(p.state, profiles.builtin(_profile_for(p)))
-    release.start_branch(p, store, f"mission/{mission.next_id(p.state)}")
+    if refused := team.unwelcome(p.state):
+        raise Stop(f"your default team uses {', '.join(refused)}, disabled in this project: `dte provider enable {refused[0]}`, or choose its team with `dte team`")
+    found = _detected(p)
+    release.start_branch(p, store, f"mission/{mission.next_id(p.state)}")        # it may refuse: until then nothing of this project changes
+    profiles.save(p.state, found)
+    if team.adopt(p.state):
+        store.event("project", "team-default", "")
+        print("team: your default one (`dte team`)")
+    elif not team.load(p.state):
+        print("team: nobody was chosen, so Claude takes every role (`dte team`, or the Team screen, changes that)", file=sys.stderr)
     m = mission.submit(p, store, args.text, kind="research" if args.cmd == "research" else "build",
                        mode="" if args.mode == "auto" else args.mode.upper())
     print(f"mission {m['id']} on {m['branch']}: the CTO specifies it, the PE plans it (`dte progress`, `dte attach`)")
@@ -596,7 +622,8 @@ def cmd_doctor(p, args):
     cfg = settings(p) if p else {"unguarded": False, "isolation": "strict"}
     allowed = policy.load(p.state) if p else policy.DEFAULTS
     strict = not cfg["unguarded"] and cfg.get("isolation", "strict") == "strict"
-    problems = environment_problems(cfg, allowed if strict else None)
+    used = (setup.named(team.load(p.state)) if p else None) or {"claude"}
+    problems = environment_problems(cfg, allowed if strict else None, used)
     checks = [("tools and confinement", not problems, "; ".join(problems) or "ok")]
     mib, psi = resources.available_mib(), resources.pressure()
     ok, why = resources.admit(0, 1, mib, psi)
@@ -604,7 +631,7 @@ def cmd_doctor(p, args):
     if shutil.which("herdr"):
         version = subprocess.run(["herdr", "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
         checks.append(("herdr version", version.startswith("herdr 0.9."), f"{version or '?'} (0.9.x is supported)"))
-    if strict:
+    if strict and "claude" in used:
         why = broker.read_credential(broker.credential())[1]
         checks.append(("model credential", not why, f"{why}: `dte login`" if why else "stored for the broker only"))
     if p:
@@ -693,6 +720,10 @@ def parser():
     seat.add_argument("--accept-exposed-login", action="store_true", help="let a substitute whose login the agent can see take over from one whose login is hidden")
     crew.add_parser("preset", help="use a saved team").add_argument("name")
     crew.add_parser("keep", help="save this team as a preset for other projects").add_argument("name")
+    whole = crew.add_parser("use", help="the whole team at once, as JSON: {ROLE: {provider, model, fallback}}")
+    whole.add_argument("file", help="a file, or - to read it from standard input")
+    whole.add_argument("--default", action="store_true", help="and begin every new project with it, including the substitutes accepted here")
+    crew.add_parser("default", help="the team new projects begin with: keep this one, or none").add_argument("what", choices=("save", "clear"))
     crew.add_parser("clear", help="back to Claude in every role")
     sub.add_parser("new", help="create a folder with a repository and its first commit").add_argument("path")
     ready = sub.add_parser("setup", help="what is missing here before a first mission")

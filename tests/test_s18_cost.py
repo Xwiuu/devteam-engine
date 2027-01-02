@@ -54,7 +54,7 @@ def test_a_counter_from_before_costs_goes_on_and_says_what_it_does_not_know(tmp_
     path, proxy, server, _ = brokered(tmp_path, STREAM)
     assert ask(path, body=HAIKU)[0] == 200
     kept = json.loads((tmp_path / "usage.json").read_text())
-    assert kept["requests"] == 4 and kept["unpriced"] == 3 and "or more" in prices.describe(kept)
+    assert kept["requests"] == 4 and kept["unpriced"] == 3 and "or more" in prices.describe(kept, True) and "US$" not in prices.describe(kept)
     assert prices.describe({"requests": 3, "tokens": 9}) == "3 requests, 9 tokens"
     proxy.close(); server.shutdown()
 
@@ -146,4 +146,4 @@ def test_progress_shows_what_was_spent(team):
     (team["p"].state / "api-usage.json").write_text(json.dumps(
         {"requests": 2, "tokens": 100, "usd": .5, "input": 0, "output": 10, "cache_write": 0, "cache_read": 90}))
     shown = mission.report(team["p"], team["s"].load()["tasks"])
-    assert "2 requests, 100 tokens, 90% read from cache, US$ 0.5000 at list price" in shown
+    assert "2 requests, 100 tokens, 90% read from cache" in shown and "US$" not in shown

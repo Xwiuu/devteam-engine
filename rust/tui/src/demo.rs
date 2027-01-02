@@ -1,9 +1,9 @@
 //! A made-up mission for people who want to see the screens without paying for one. Everything here is invented and the
 //! interface says so on every screen (`World::demo`).
-use dte_core::prices::Usage;
 use dte_core::procs::{Host, Used};
 use dte_core::scheduler::Item;
 use dte_core::sessions::{Limit, Session};
+use dte_core::usage::Usage;
 use dte_core::world::{Api, Event, Handoff, Mission, Task, World};
 
 pub const LENGTH: f64 = 64.0;
@@ -149,13 +149,12 @@ pub fn world(t: f64, now: f64) -> World {
         output: Some(total.output),
         cache_read: Some(total.cache_read),
         cache_write: Some(total.cache_write),
-        usd: Some(w.sessions.values().filter_map(|s| s.usd).sum()),
-        unpriced: 0,
     });
-    w.caps = (Some(500), Some(20_000_000), Some(0.50));
-    w.limits = [("five hour", 31.0 + t / 8.0, 7200.0), ("seven day", 12.0, 300_000.0)]
-        .map(|(n, used, left)| Limit { provider: "claude".into(), name: n.into(), used_percent: used, resets_at: Some(now + left), source: "simulated", at: now })
-        .into();
+    w.caps = (Some(500), Some(20_000_000));
+    w.limits =
+        [("claude", "5h", 31.0 + t / 8.0, 7200.0), ("claude", "weekly", 12.0, 300_000.0), ("codex", "5h", 20.0 + t / 9.0, 9000.0), ("codex", "weekly", 8.0, 200_000.0)]
+            .map(|(p, n, used, left)| Limit { provider: p.into(), name: n.into(), used_percent: used, resets_at: Some(now + left), source: "simulated", at: now })
+            .into();
     w.host = Host {
         total_mib: Some(16_000),
         cpus: 8,
@@ -204,7 +203,6 @@ fn session(w: &mut World, id: &str, model: &str, steps: f64) {
             total,
             counted: true,
             responses: n as usize,
-            usd: Some(dte_core::prices::cost(model, &Usage { input: 20, output: 420, cache_write: 1_900, cache_read: 21_000, ..Default::default() }) * n as f64),
             last_tool: ["Read", "Edit", "Bash"][n as usize % 3].into(),
             tools: vec![("Read".into(), n as usize), ("Edit".into(), n as usize / 2), ("Bash".into(), n as usize / 3)],
             ..Default::default()

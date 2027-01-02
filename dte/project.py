@@ -97,7 +97,7 @@ class Project:
         return p
 
     def version(self):
-        """The version this project was begun with, or last shown to its owner by; "" before 3.1.0rc3, which did not say."""
+        """The version this project was begun with, or last shown to its owner by; "" before 3.1.0rc4, which did not say."""
         said = json.loads((self.state / "project.json").read_text()).get("version")
         return said if isinstance(said, str) else ""
 

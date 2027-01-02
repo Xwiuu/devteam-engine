@@ -1,16 +1,17 @@
 """Where a folder stands on its way to a first mission, as data: each step with its state and the one command that settles it. `dte tui`
 shows it and runs those commands; it decides nothing itself. Looking changes nothing and calls no provider."""
 import contextlib, json, os, shutil, subprocess, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import bootstrap, broker, guard, mission, policy, prices, profiles, providers, sandbox, team
+from . import bootstrap, broker, guard, mission, policy, profiles, providers, sandbox, subscription, team
 from .project import Project, ProjectError, base as state_base, holds_home
 from .sandbox import TOOLS
 from .store import Store, read_regular
 
 DONE, TODO, WAIT = "done", "todo", "wait"          # wait: an earlier step comes first
 SIGN_IN = {"agy": ["agy", "login", "--no-browser"], "kimi": ["kimi", "login", "--region", "global"],
-           "opencode": ["opencode", "auth", "login"], "kilo": ["kilo", "auth", "login"]}
+           "opencode": ["opencode", "auth", "login"], "kilo": ["kilo", "account", "login"]}
 
 
 # what each step asks, and why, for somebody who never read the documentation
@@ -20,7 +21,8 @@ ASKS = {
     "commit": ("Let's save a starting point", "All work is compared with a first commit. Yours will hold the files that are here now."),
     "project": ("This folder needs your attention", ""),
     "trust": ("Do you trust this folder?", "Agents will run its code, inside a sandbox that hides your other files. Say yes only to code you wrote or looked at."),
-    "tests": ("Let's configure how your project is tested", "No work is accepted until your tests pass. They are run by DTE itself, not by the agents."),
+    "tests": ("The tests of this project cannot run yet", "No work is accepted until your tests pass, and DTE runs them itself. The language and the commands are read from your files; this is the one thing they do not settle."),
+    "team": ("Who should be on your team?", "Each role can have its own provider, model and substitute. Change any of them, then use the team."),
     "login": ("Connect your Claude account", "Claude's own sign-in opens in your browser. The token is kept outside the sandbox, where no agent can read it."),
 }
 INSTALL = {"git": "git: your system's package manager has it", "herdr": "herdr, the agents' terminals: https://github.com/herdrdev/herdr",
@@ -41,10 +43,10 @@ def act(label, *args, terminal=False, ask="", warn="", flag="", then=""):
     return {"label": label, "args": list(args), "terminal": terminal, "ask": ask, "warn": warn, "flag": flag, "then": then}
 
 
-def unprepared(rules):
+def unprepared(rules, used=("claude",)):
     """What this computer lacks to run a team: the same things `dte start` refuses for, each with what to do."""
     claude = os.environ.get("DTE_CLAUDE_BIN", "claude")
-    out = [f"install {INSTALL.get(t, t)}" for t in ("git", "herdr", claude) if not shutil.which(t)]
+    out = [f"install {INSTALL.get(t, t)}" for t in ("git", "herdr", *([claude] if "claude" in used else [])) if not shutil.which(t)]
     if not guard.available():
         out.append("bubblewrap cannot confine agents here: install it (package `bubblewrap`), or allow unprivileged user namespaces")
     if (rules["memory_max_mib"] or rules["tasks_max"]) and not sandbox.limits_available():
@@ -55,13 +57,49 @@ def unprepared(rules):
     return out
 
 
+def tests(p, found):
+    """How the project is tested. Its own files say it, or the CTO decides it from the mission; a person is asked only what neither can know."""
+    profile, root = profiles.load(p.state) if p else None, Path(found["root"])
+    own = act("Another command ...", "setup", "tests", ask="The command that runs your tests. It has to write a JUnit XML report to \"$DTE_REPORT\"",
+              flag="--tests", then="Which files are tests? As globs, such as tests/* or spec/*.rb")
+    if not p:
+        return step("tests", "Language and tests", WAIT, "after the first commit")
+    if profile and not profile.get("auto"):
+        files, said, settled = bootstrap.git(root, "ls-files").split("\n"), f"{profile['name']}, chosen by you: {profile['test']}", DONE
+        if profiles.untested(profile, files):
+            package = (read_regular(root / "package.json") or b"").decode(errors="replace")
+            if other := profiles.unclaimed(profile, files, package):
+                said, settled = f"{other}, which {profile['name']} does not run", TODO
+            else:
+                said += "  (no tests yet: the first task of the first mission has to bring them)"
+        offers = [act("Detect it from the files again", "profile", "clear"), own]
+    else:
+        seen, offers = bootstrap.found(root), [own]
+        langs = ", ".join(seen["languages"])
+        if seen["empty"]:
+            settled, said = DONE, "an empty project: the CTO chooses the language from your mission, and the first task brings the first tests"
+        elif seen["ask"]:
+            settled, said = TODO, seen["ask"]
+        elif seen["missing"]:
+            settled, said = TODO, seen["missing"]
+        else:
+            files = bootstrap.git(root, "ls-files").split("\n")
+            settled, said = DONE, f"{langs}, found in your files" + (f". No tests in: {', '.join(seen['left'])}" if seen["left"] else "")
+            said += ". No tests yet: the first task of the first mission brings them" if profiles.untested(seen["profile"], files) else ""
+    out = step("tests", "Language and tests", settled, said, *offers)
+    out["actions"] = offers                                        # a choice made can be changed
+    return out
+
+
 def steps(where):
-    found, out = bootstrap.look(where), []
-    known = {"memory_max_mib": 0, "tasks_max": 0}                          # without a project, nobody set or lifted a limit yet
+    found, out, disabled = bootstrap.look(where), [], []
+    known, chosen = {"memory_max_mib": 0, "tasks_max": 0}, team.default(state_base() / "none")      # without a project, nobody set or lifted a limit yet
     with contextlib.suppress(ProjectError):
-        known = policy.load(Project.open(where).state)
-    lacks = unprepared(known)
-    out.append(step("tools", "Programs", TODO if lacks else DONE, "; ".join(lacks) or "git, herdr, claude and bubblewrap"))
+        here = Project.open(where).state
+        disabled = team.unwelcome(here)
+        known, chosen = policy.load(here), team.load(here) or ({} if disabled or (here / "team.json").exists() else chosen)
+    lacks = unprepared(known, named(chosen) if chosen else ())
+    out.append(step("tools", "Programs", TODO if lacks else DONE, "; ".join(lacks) or "git, herdr and bubblewrap"))
     root, outer = found["root"], found.get("outer")
     if holds_home(root) or ".git" in Path(root).parts or outer and (Path(root) / ".git").exists():
         said, offer = f"{root} is part of your HOME's repository, or is or contains HOME, and is never a project: open or create another folder", []
@@ -99,64 +137,85 @@ def steps(where):
                     f"agents may run the code of {root}, confined" if rules["trusted"] else
                     f"agents will run the code of {root}, inside the sandbox: only you can allow that" if found["repository"] else "after the repository",
                     act("Trust this repository", "setup", "trust", warn=f"{root} (agents will run the code in this folder, confined)")))
-    profile = profiles.load(p.state) if p else None
-    guessed = bootstrap.language(found["root"]) if found["commits"] else ""
-    empty = found["commits"] and not profile and not guessed
-    if profile:
-        files = subprocess.run(["git", "-C", found["root"], "-c", "core.fsmonitor=false", "ls-files"], capture_output=True, text=True).stdout.split("\n")
-        said = f"{profile['name']}: {profile['test']}"
-        if profiles.untested(profile, files):
-            package = (read_regular(Path(found["root"]) / "package.json") or b"").decode(errors="replace")
-            if other := profiles.unclaimed(profile, files, package):
-                said, profile = f"{other}, which {profile['name']} does not run: choose Another command", None
-            else:
-                said += "  (no tests yet: the first task of the first mission has to bring them)"
-    else:
-        said = f"this looks like {guessed}" if guessed else "nothing here says which language: choose one" if empty else "after the first commit"
-    offers = [act(f"Use {guessed}", "profile", "set", guessed)] if guessed else []
-    offers += [act(f"{name}", "profile", "set", name) for name in ("python", "node", "go", "rust") if name != guessed]
-    offers.append(act("Another command ...", "setup", "tests", ask="The command that runs your tests. It has to write a JUnit XML report to \"$DTE_REPORT\"",
-                      flag="--tests", then="Which files are tests? As globs, such as tests/* or spec/*.rb"))
-    out.append(step("tests", "Tests", DONE if profile else TODO if p else WAIT, said, *offers))
-    if p:
-        out[-1]["actions"] = offers                                    # a choice made can be changed
-    if empty:
-        out[-1].update(asks="Which language will this project use?", why="It decides how your project is tested. The first task of your team will be to write the first tests.")
-    signed = not broker.read_credential(broker.credential())[1]
-    out.append(step("login", "Claude sign-in", DONE if signed else TODO, "stored for DTE only; agents never see it" if signed else
-                    "not connected yet, or the computer was restarted since", act("Sign in to Claude", "login", terminal=True)))
-    chosen = team.load(p.state) if p else {}
-    cap, others = rules["api_max_usd"], sorted(({s["provider"] for e in chosen.values() for s in (e, *e["fallback"])} | {n for n, c in providers.load(p.state).items() if c["authorized"]}) - {"claude"}) if p else []
-    spend = step("budget", "Spending limit", DONE if p else WAIT, (f"US$ {cap:g} for the whole project, at list price" if cap else "none: calls to Claude have no limit in US$")
-                 + (f". Not covered: {', '.join(others)}, whose cost DTE cannot measure or limit" if others else ". Claude only") if p else "after the first commit")
-    spend["actions"] = [act("Set the limit", "policy", "set", "api_max_usd", ask="US$ for the whole project, at list price, Claude only, such as 0.50 (0: no limit)")] if p else []
-    out.append(spend)
-    out.append(step("team", "Team", DONE, f"{len({e['provider'] for e in chosen.values()})} provider(s) in {len(chosen)} roles" if chosen else
-                    "Claude in every role (change it in Team)"))
+    out.append(tests(p, found))
+    begun = bool(p and (mission.load(p.state) or not p.version() or (p.state / "settings.json").exists() or (p.state / "team.json").exists()))      # it already worked without one
+    settled = bool(team.load(p.state) if p else {})
+    said = f"{len(named(chosen))} provider(s) in {len(chosen)} roles" + ("" if settled else ", your default team") if chosen else f"your default team uses {', '.join(disabled)}, disabled in this project: choose who works here" if disabled else "Claude in every role, as before (change it in Team)" if begun else "nobody was chosen yet"
+    out.append(step("team", "Team", WAIT if not p else DONE if chosen or (begun and not disabled) else TODO, said if p else "after the first commit"))
+    for name in leads(chosen) if chosen else ["claude"] if begun else []:
+        label, signed = providers.SPECS[name].label, connected(p.state if p else state_base() / "none", name, rules["subscription_only"])
+        one = step("login" if name == "claude" else f"login-{name}", f"{label} sign-in", DONE if signed else TODO, "stored for DTE only; agents never see it" if signed and name == "claude" else
+                   "connected" if signed else "not connected yet", *([act(f"Sign in to {label}", *sign_in_args(name), terminal=True)] if sign_in_args(name) else []))
+        if name != "claude":
+            one.update(asks=f"Connect your {label} account", why="Its own sign-in opens, once for all your projects. It is kept in a folder of its own, apart from your other logins." if sign_in_args(name) else
+                       f"Its sign-in is the one of this computer. In another terminal: {providers.SPECS[name].onboarding}. Then check again.")
+        out.append(one)
+    only = rules["subscription_only"]
+    said = ("plans only: no API key, no credits. At the limit of a plan a substitute takes over, or the work waits for its renewal. DTE stops before Claude's limit, but only you can "
+            "make extra usage impossible: turn it off in your Claude and Antigravity accounts") if only else "API keys and credits are allowed, as you set"
+    out.append(step("plan", "Subscription only", DONE, said))
+    out[-1]["actions"] = [] if only or not p else [act("Use only subscriptions", "policy", "set", "subscription_only", "on")]
+    if p and rules["api_max_usd"]:
+        out.append(step("budget", "Older limit", DONE, f"calls to Claude stop at US$ {rules['api_max_usd']:g} at list price, as an earlier version set"))
+        out[-1]["actions"] = [act("Remove it", "policy", "set", "api_max_usd", "0", warn="only your plan's own limits hold then")]
     return p, out
 
 
-def spending(name, adapter, cap):
-    """What DTE knows, and can stop, of what a provider costs."""
+def named(entries):
+    """Every provider a team names."""
+    return {s["provider"] for e in entries.values() for s in (e, *e["fallback"])}
+
+
+def leads(entries):
+    """The providers a mission begins with: the first choices of the roles that it starts on its own."""
+    return sorted({entries[r]["provider"] for r in team.WORKING})
+
+
+def sign_in_args(name):
+    return ["login"] if name == "claude" else ["provider", "login", name] if name in SIGN_IN else []
+
+
+def connected(state, name, plan=True):
+    """Is this provider signed in where DTE uses it?"""
     if name == "claude":
-        return f"measured; stops at US$ {cap:g}" if cap else "measured; no limit set"
-    return "US$ not measured, no limit (tokens as it reports)" if "usage" in adapter.capabilities else "not measured, no limit"
+        token, _ = broker.read_credential(broker.credential())
+        return bool(token) and (not plan or token.startswith(broker.PLAN_TOKEN))
+    return bool(providers.login(state, name))
 
 
-def qualified(state, name, cfg, down, cap=0):
-    """What can be said of one provider without running it on anything."""
+STATES = ("Ready", "Login required", "Not installed", "Restricted", "Unavailable")
+
+
+def qualified(state, name, cfg, down, plan=True):
+    """What can be said of one provider without running it on anything: one of STATES and why, its account, and what is left of its plan."""
     spec, adapter = providers.SPECS[name], providers.adapter(name, cfg.get("model"), state)
-    there, why = adapter.availability()
-    signed = None if name in ("claude", "ollama") or not adapter.discover() else bool(providers.login(state, name)) if state else None
-    if name == "claude":
-        signed = not broker.read_credential(broker.credential())[1]
-        there, why = (there, why) if not there or signed else (False, "not signed in: `dte login`")
+    installed = bool(adapter.discover())
+    signed = connected(state, name, plan) if installed and name != "ollama" else None
+    who = subscription.account(name) if installed and name in subscription.ASK else {}
     entry = down.get(name)
     paused = bool(entry and (entry["until"] is None or entry["until"] > time.time()))
-    return {"id": name, "label": spec.label, "installed": bool(adapter.discover()), "signed_in": signed, "ready": there and not paused, "why": f"paused: {entry['class']}" if paused else why,
+    left = subscription.quota(name, state, wait=True) if signed and name not in subscription.NEVER else {}
+    there, why = adapter.availability() if installed else (False, "")
+    if not installed:
+        said, why = "Not installed", f"install it, then sign in: `{spec.onboarding}`" if spec.onboarding else "not on this computer"
+    elif name == "ollama":
+        said, why = "Unavailable", spec.attended or "it runs models of this computer, not an agent of a team"
+    elif plan and name in subscription.NEVER:
+        said, why = "Unavailable", subscription.NEVER[name] + (f" ({who['why']})" if who.get("why") else "")
+    elif not signed:
+        said = "Login required"
+        here = f"signed in on this computer{' (plan ' + who['plan'] + ')' if who.get('plan') else ''}; DTE needs a sign-in of its own, once for all projects" if who.get("signed") and sign_in_args(name) else "not signed in"
+        why = who["why"] if who.get("kind") == "api" else here
+    elif paused:
+        said, why = "Unavailable", f"paused: {entry['class']}" + (f", until {subscription.when(entry['until'])}" if entry["until"] else "")
+    elif not there:
+        said = "Unavailable"
+    else:
+        said, why = ("Restricted", spec.attended) if spec.attended else ("Ready", "")
+    return {"id": name, "label": spec.label, "installed": installed, "signed_in": signed, "state": said, "ready": said in ("Ready", "Restricted"), "why": why,
+            "account": who.get("kind", ""), "on_computer": who.get("kind") == "subscription", "plan": left.get("plan") or who.get("plan", ""), "windows": left.get("windows", []), "asked_at": left.get("at"),
             "authorized": bool(cfg["authorized"]), "protection": spec.protection, "attended": spec.attended, "evidence": spec.evidence,
-            "models": (names := providers.offered(name))[0], "models_from": names[1], "login": ["login"] if name == "claude" else ["provider", "login", name] if name in SIGN_IN else [],
-            "spending": spending(name, adapter, cap), "onboarding": spec.onboarding, "usage": "usage" in adapter.capabilities}
+            "models": (names := providers.offered(name))[0], "models_from": names[1], "login": sign_in_args(name), "onboarding": spec.onboarding, "usage": "usage" in adapter.capabilities}
 
 
 def projects():
@@ -181,23 +240,6 @@ def exposes(root, settings):
     return {name: of(preset) for name, preset in team.presets(root).items()}
 
 
-def quick(root, cap):
-    """The presets a person is offered first, in words and with the public price of what they use."""
-    def price(model):
-        name = max((k for k in prices.PRICES if k.startswith(f"{model}-")), key=lambda k: [int(x) for x in k.split("-")[1:]])
-        first, *_, last = prices.PRICES[name]
-        return f"{model} US$ {first:g} in, {last:g} out"
-    out, known = [], team.presets(root)
-    for key, (label, about) in team.QUICK.items():
-        if known[key] != team.BUILTIN[key]:                            # the owner's own preset has this name: these words are not about it
-            continue
-        seats = {r: f"{e['provider']}{':' + e['model'] if e['model'] else ''}" for r, e in known[key].items()}
-        used = sorted({e["model"] for e in known[key].values() if e["provider"] == "claude" and e["model"]})
-        costs = [price(m) for m in used if any(k.startswith(f"{m}-") for k in prices.PRICES)]
-        out.append({"id": key, "label": label, "about": about, "seats": seats, "prices": "; ".join(costs) + " (per million tokens, list price)" if costs else "N/A"})
-    return out
-
-
 def origin(where, p):
     """"earlier": a project of a version before this one, whose owner was not told yet; "project"; "existing": files, but no project; "empty"."""
     if p:
@@ -213,11 +255,14 @@ def state(where):
     p, found = steps(where)
     root = p.state if p else state_base() / "none"
     down = Store(p.state).load().get("down", {}) if p else {}
-    settings, cap = providers.load(root), policy.load(root)["api_max_usd"]
+    settings, rules = providers.load(root), policy.load(root)
+    with ThreadPoolExecutor(8) as pool:                            # each one asks its own CLI
+        known = list(pool.map(lambda n: qualified(root, n, settings[n], down, rules["subscription_only"]), settings))
+    kept = team.default(root)
     return {"repo": str(p.repo) if p else str(where), "state": str(p.state) if p else "", "ready": all(s["state"] == DONE for s in found), "steps": found,
-            "providers": [qualified(root, n, c, down, cap) for n, c in settings.items()], "roles": list(team.ROLES),
-            "origin": origin(where, p), "cap": cap, "quick": quick(root, cap),
-            "team": team.load(root), "presets": list(team.presets(root)), "exposes": exposes(root, settings), "max_text": mission.MAX_TEXT, "projects": projects(),
+            "providers": known, "roles": list(team.ROLES), "working": list(team.WORKING), "origin": origin(where, p), "cap": rules["api_max_usd"], "subscription_only": rules["subscription_only"],
+            "team": team.load(root), "default_team": kept, "proposal": team.propose({x["id"]: x["state"] for x in known}, {x["id"] for x in known if x["on_computer"]}),
+            "presets": team.presets(root), "exposes": exposes(root, settings), "max_text": mission.MAX_TEXT, "projects": projects(),
             "mission": {k: v for k, v in (mission.load(p.state) or {}).items() if k in ("id", "phase", "questions", "why", "kind")} if p else {}}
 
 

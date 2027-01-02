@@ -28,7 +28,9 @@ Start with `dte doctor`. It changes nothing and calls no provider. Inside a repo
 | A substitute does not take over | its login is visible to the agent and the first one's is not: accept it for that role, or choose another. [Why](providers.md#when-a-provider-fails) |
 | Event `egress-refused` | the provider asked for an address that is not on its list: `dte provider enable NAME --hosts ADDRESS`, if you know what it is |
 | `this project seems to have tests` | the recognised command does not run them: give the one that does, in Setup |
-| A cap was reached | raise it on purpose, for example `dte policy set api_max_usd 1`; then `dte provider reset claude`. In the Command Center: `x`, Spending limit, then Try claude again. If the mission is `BLOCKED`, also `dte retry` |
+| A cap of this project was reached | raise it on purpose, for example `dte policy set api_max_requests 1000`; then `dte provider reset claude` |
+| A plan is at its limit | nothing: a substitute takes over, or the work goes on by itself at the renewal shown in Usage. To go on now, add a substitute in the Team screen. After an upgrade of the Claude plan: `dte login --force` |
+| A provider is Unavailable | the reason is beside it: an API key instead of a plan, credits in the account, or a full limit |
 | The machine or the controller died | after a reboot, `dte login` first; then `dte start` continues from the record. If you started without the token: `dte login`, then `dte provider reset claude` |
 | Nothing moves for a long time | the project's own tests run for every commit; `dte status` shows what each task waits for |
 

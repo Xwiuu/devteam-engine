@@ -1,6 +1,6 @@
 //! Answers JSON lines with the native rules, for the comparison with the Python originals (tests/test_s22_native.py).
 //! `decide state <dir>` prints what the reader made of a recorded project.
-use dte_core::{admission, prices, scheduler, world};
+use dte_core::{admission, scheduler, world};
 use serde_json::{json, Value};
 use std::io::BufRead;
 
@@ -19,17 +19,6 @@ fn answer(q: &Value) -> Value {
                 Err(why) => json!([false, why]),
             }
         }
-        Some("cost") => {
-            let n = |k: &str| q["used"][k].as_u64().unwrap_or(0);
-            let u = prices::Usage {
-                input: n("input_tokens"),
-                output: n("output_tokens"),
-                cache_write: n("cache_creation_input_tokens"),
-                cache_write_5m: n("ephemeral_5m_input_tokens"),
-                cache_read: n("cache_read_input_tokens"),
-            };
-            json!(prices::cost(q["model"].as_str().unwrap(), &u))
-        }
         _ => Value::Null,
     }
 }
@@ -44,7 +33,7 @@ fn main() {
         println!(
             "{}",
             json!({"progress": w.progress(), "events": w.events.len(), "handoffs": w.handoffs.len(), "sessions": sessions,
-            "phase": w.mission.map(|m| m.phase), "usd": w.api.and_then(|a| a.usd), "problems": w.problems})
+            "phase": w.mission.map(|m| m.phase), "problems": w.problems})
         );
         return;
     }

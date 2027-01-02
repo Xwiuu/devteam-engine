@@ -31,13 +31,14 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
     let (roles, providers) = (list(&s, "roles"), list(&s, "providers"));
     let [a, b, c] = Layout::vertical([Constraint::Length(roles.len() as u16 + 3), Constraint::Min(4), Constraint::Length(4)]).areas(body);
     let unset = s["team"].as_object().is_none_or(|t| t.is_empty());
+    let crew = control::crew(&s);
     let rows = roles.iter().enumerate().map(|(n, r)| {
         let role = r.as_str().unwrap_or("");
-        let seat = &s["team"][role];
+        let seat = &crew[role];
         let then: Vec<String> = list(seat, "fallback").iter().map(named).collect();
         let row = Row::new(vec![
             Cell::from(role.to_lowercase().replace('_', " ")).bold(),
-            Cell::from(if unset { "claude".into() } else { named(seat) }),
+            Cell::from(if seat.is_null() { "not chosen".into() } else { named(seat) }),
             Cell::from(if then.is_empty() { "none".into() } else { then.join(", then ") }),
         ]);
         if n == app.row {
@@ -46,7 +47,11 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
             row
         }
     });
-    let title = if unset { "team: Claude in every role" } else { "team" };
+    let title = match (unset, crew.is_object() && crew != &s["team"]) {
+        (true, true) => "team: your default one, used by the next mission",
+        (true, _) => "team: not chosen yet, enter chooses it",
+        _ => "team",
+    };
     f.render_widget(
         Table::new(rows, [Constraint::Length(20), Constraint::Length(34), Constraint::Fill(1)])
             .header(header_row(&["role", "provider and model", "substitutes, in order"]))
@@ -57,15 +62,21 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
     let chosen = app.row.checked_sub(roles.len());
     let first = window(chosen.unwrap_or(0), b.height);
     let rows = providers.iter().enumerate().skip(first).map(|(n, p)| {
-        let ready = p["ready"] == true;
+        let color = match p["state"].as_str() {
+            Some("Ready") => Color::Green,
+            Some("Not installed") => DIM,
+            Some("Unavailable") => Color::Red,
+            _ => Color::Yellow,
+        };
+        let used: Vec<String> = list(p, "windows").iter().filter_map(|w| Some(format!("{} {:.0}%", text(w, "name"), w["used_percent"].as_f64()?))).collect();
         let row = Row::new(vec![
             Cell::from(text(p, "label")).bold(),
-            Cell::from(if ready { "ready" } else { "not ready" }).style(Style::new().fg(if ready { Color::Green } else { Color::Yellow })),
-            Cell::from(yes(&p["signed_in"])),
+            Cell::from(text(p, "state")).style(Style::new().fg(color)),
+            Cell::from(Some(text(p, "plan")).filter(|t| !t.is_empty()).unwrap_or_else(|| "N/A".into())),
+            Cell::from(if used.is_empty() { "N/A".into() } else { used.join(", ") }),
             Cell::from(yes(&p["authorized"])),
             Cell::from(if text(p, "protection") == "brokered" { "hidden" } else { "visible" }),
             Cell::from(text(p, "evidence")),
-            Cell::from(text(p, "spending")),
             Cell::from(text(p, "why")),
         ]);
         if Some(n) == chosen {
@@ -74,9 +85,9 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
             row
         }
     });
-    let widths = [14, 10, 10, 8, 15, 10, 27].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
+    let widths = [14, 15, 6, 24, 8, 15, 10].map(Constraint::Length).into_iter().chain([Constraint::Fill(1)]);
     f.render_widget(
-        Table::new(rows, widths).header(header_row(&["provider", "state", "signed in", "allowed", "login to agent", "tested", "cost", ""])).block(panel("providers")),
+        Table::new(rows, widths).header(header_row(&["provider", "state", "plan", "plan used", "allowed", "login to agent", "tested", "why"])).block(panel("providers")),
         b,
     );
     rows_hit(app, b, first, providers.len(), Hit::Row);
@@ -94,8 +105,8 @@ pub fn team(f: &mut Frame, app: &mut App, body: Rect) {
         Some(_) => "tested with the real provider".into(),
         None => "DevOps, QA, Security and Release may look and advise; their gates are always the tests the controller runs itself.".into(),
     };
-    let cost = chosen.and_then(|n| providers.get(n)).map(|p| text(p, "spending")).filter(|c| !c.is_empty());
-    let about = cost.map_or(about.clone(), |c| format!("cost: {c}. {about}"));
+    let why = chosen.and_then(|n| providers.get(n)).map(|p| text(p, "why")).filter(|c| !c.is_empty() && *c != about);
+    let about = why.map_or(about.clone(), |c| format!("{c}. {about}"));
     f.render_widget(Paragraph::new(about).fg(DIM).wrap(Wrap { trim: true }).block(panel("note")), c);
 }
 
@@ -242,7 +253,7 @@ pub fn guide(f: &mut Frame, app: &mut App, top: Rect, body: Rect) {
     let [side, main] = Layout::horizontal([Constraint::Length(if body.width >= 100 && body.height >= 16 { 34 } else { 0 }), Constraint::Fill(1)]).areas(body);
     if side.width > 0 {
         let steps = app.setup.as_ref().map(|s| list(s, "steps").to_vec()).unwrap_or_default();
-        let named = |s: &&Value| !matches!(text(s, "id").as_str(), "team" | "budget");
+        let named = |s: &&Value| !matches!(text(s, "id").as_str(), "plan" | "budget");
         let mut lines: Vec<Line> = vec![Line::default()];
         let mut mark = |title: String, done: bool, now: bool| {
             let (sign, style) = match (done, now) {
@@ -254,10 +265,6 @@ pub fn guide(f: &mut Frame, app: &mut App, top: Rect, body: Rect) {
         };
         for s in steps.iter().filter(named) {
             mark(text(s, "title"), s["state"] == "done", text(s, "id") == page.key);
-        }
-        if total > steps.iter().filter(named).count() {
-            mark("Team".into(), page.key == "limit", page.key == "quick");
-            mark("Spending limit".into(), false, page.key == "limit");
         }
         lines.push(Line::default());
         let mood = if app.busy.is_some() { Mood::Work } else { Mood::Wait };

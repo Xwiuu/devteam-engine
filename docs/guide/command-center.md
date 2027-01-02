@@ -5,37 +5,29 @@
 Closing it changes nothing for the team, which goes on working.
 
 ## The first time
-It looks at the folder and, if something is missing, asks for it, one question at a time: programs, repository, first commit, trust, tests, sign-in, team, spending limit.
+It looks at the folder and asks only for what is missing: a program, the repository, your trust, the team. The language and the tests are [found in the files](quality.md), or chosen by the CTO in an empty folder.
 `Esc` leaves a question for later; the button Finish the setup, or `Ctrl+S` in the text, comes back to it. Trusting the folder and committing your files show what they do and wait for `y`.
 A project of an earlier version keeps its settings: you are told what is new and go on.
 
-For the team you choose a preset and can change any role later:
-
-| Preset | Who works |
-|---|---|
-| Economy | Sonnet decides, Haiku writes |
-| Balanced | Opus decides, Sonnet plans and writes |
-| Maximum quality | Opus in every role; costs the most |
-| Custom | the Team screen, role by role |
-
-Presets use Claude only, the one provider whose cost DTE can measure and stop. Model names come from the documentation: the first session tells whether your plan has each one.
+The team page shows which agents this computer has and in what state, and proposes one for each role. `Enter` on a role changes its provider, its model and its substitute. **Use this team** is for this project;
+**Save as default team** is also for every new one, which then asks nothing about it.
 
 ## Screens
 | Key | Screen | Shows |
 |---|---|---|
 | `1` | Overview | CTO and Principal Engineer, zero to six developers, DEVOPS, QA, SECURITY, RELEASE; the mission, or a place to write one; gates, latest events |
-| `2` | Agents | model, context, tokens, estimated cost, memory and CPU of each agent; details of the selected one |
+| `2` | Agents | model, context, tokens, memory and CPU of each agent; details of the selected one |
 | `3` | Tasks | state, delivery, review, gates, attempts, what each task waits for |
-| `4` | Usage | your caps, the provider's limits, tokens and estimated cost by model |
+| `4` | Usage | how full each plan is, what is left and when it renews; tokens and context by model; memory and CPU |
 | `5` | Research | claims with their verification state, earlier missions, lessons recorded |
 | `6` | Metrics | first-pass rate, times, rework, host and process resources |
 | `7` | Logs | the event log |
-| `8` | Team | provider, model and substitutes of each role; what is known of each provider's cost; presets; `enter` changes it |
-| `9` | Setup | what this project still needs, in order, and the spending limit (Claude only); `enter` does it. It shows the folder before you trust it. Your projects are here too |
+| `8` | Team | provider, model and substitutes of each role; the state of each provider; presets; the default team; `enter` changes it |
+| `9` | Setup | what this project still needs, in order; `enter` does it. It shows the folder before you trust it. Your projects are here too |
 
 ## Giving work
 Without a mission, the centre of the Overview asks what to build: write there, or paste as much as you like. Nothing is cut, and a text over the limit is refused
-with its size. `Ctrl+R` switches between building and research. `Ctrl+S` shows what is about to start: the team, the limit and the risks you accept. Nothing is sent before you say so there,
+with its size. `Ctrl+R` switches between building and research. `Ctrl+S` shows what is about to start: the team, how much of each plan is used and the risks you accept. Nothing is sent before you say so there,
 and the team starts by itself. The draft is kept until you send it or leave the Command Center.
 An interrupted mission, a question of the CTO or a blocked mission takes the same place, with the buttons that go on from there; `n` opens the text from any screen.
 
@@ -56,9 +48,8 @@ The letter that crosses the stage is the latest recorded handoff. A team that ha
 |---|---|---|
 | Progress | tasks integrated / tasks planned, from the ledger | no plan yet |
 | Tokens | the usage the API returned, in the session's transcript; project totals from the broker | session has no answer yet |
-| Cost | tokens at the public list price; **not** what a subscription is charged | unknown models use the dearest price |
 | Context | tokens of the last prompt; the percentage is the one Claude Code gives its [status line](https://code.claude.com/docs/en/statusline) | reviews and planning run without a status line: tokens only |
-| Limits | `anthropic-ratelimit-*` response headers seen by the broker, or the status line's `rate_limits` | the provider did not report them |
+| Limits | Claude: `anthropic-ratelimit-*` response headers seen by the broker; Codex: `codex app-server` and the session's record; Antigravity: `agy usage` | the provider did not report them |
 | Memory, CPU | `/proc` (PSS), by the mark the controller puts on each process | process gone, or not yours |
 
 `-` always means "not measured". There is no percentage of completion inside a task, because nothing measures it.

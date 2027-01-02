@@ -155,7 +155,7 @@ def environment(wrap):
         except OSError:
             times.append(place)
     policy = {k: v for k, v in (getattr(wrap, "policy", None) or {}).items() if k != "trusted" and not k.startswith("api_")}
-    seen = [sys.version, platform.release(), type(wrap).__name__, json.dumps(policy, sort_keys=True), *times]
+    seen = [sys.version, platform.release(), type(wrap).__name__, json.dumps(policy, sort_keys=True), *times, *getattr(wrap, "installed", lambda: [])()]
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()
 
 

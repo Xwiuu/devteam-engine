@@ -1,6 +1,6 @@
 """Who does what: each role with its provider, model and substitutes, per project, and presets to reuse. A role (identity.py) says what
 is expected; this says who answers for it. No team set: Claude in every role, as always. Only the owner writes here."""
-import json, re
+import contextlib, json, re
 from pathlib import Path
 from . import providers
 from .store import atomic
@@ -13,12 +13,12 @@ MAX_FALLBACKS = 3
 _claude = lambda model: {"provider": "claude", "model": model, "fallback": []}
 _one = lambda provider, *fallback: {"provider": provider, "model": None, "fallback": [{"provider": f, "model": None} for f in fallback]}
 _team = lambda lead, rest, coder: {r: _claude(lead if r == "CTO" else coder if r == "DEVELOPERS" else rest) for r in ROLES}
-# the three a person is offered first; Claude only, because it is the one provider whose cost DTE can measure and stop
-QUICK = {
-    "economy": ("Economy", "The smallest model writes, a middle one plans and decides. For small, well described work."),
-    "balanced": ("Balanced", "The strong model decides, a middle one plans and writes. For most projects."),
-    "maximum-quality": ("Maximum quality", "The strong model in every role. For hard or delicate work, and the most expensive."),
-}
+# who is proposed for each role, in order of preference: the strong model decides, another company's writes, and a third one reviews. Only a
+# proposal: it is shown role by role and nothing is used before the owner says yes
+WISHES = {"CTO": ("claude:opus", "codex", "agy"), "PRINCIPAL_ENGINEER": ("claude:sonnet", "codex", "agy"), "REVIEWER": ("codex", "claude:sonnet", "agy"),
+          "DEVELOPERS": ("agy", "codex", "claude:sonnet"), "DEVOPS": ("kimi", "codex", "agy", "claude:sonnet"), "QA": ("codex", "agy", "claude:sonnet"),
+          "SECURITY": ("agy", "codex", "claude:sonnet"), "RELEASE": ("codex", "agy", "claude:sonnet"), "RESEARCH_LEAD": ("claude:sonnet", "agy", "codex")}
+SUBSTITUTED = ("REVIEWER", "DEVELOPERS")                  # the roles that use the most of a plan get a second one from the start
 BUILTIN = {
     "economy": _team("sonnet", "sonnet", "haiku"),
     "balanced": _team("opus", "sonnet", "sonnet"),
@@ -72,7 +72,7 @@ def load(state):
         stored = json.loads((Path(state) / "team.json").read_text())
     except FileNotFoundError:
         return {}
-    return {r: check(r, stored[r]) if r in stored else {"provider": "claude", "model": None, "fallback": []} for r in ROLES}
+    return {r: check(r, stored[r]) if r in stored else {"provider": "claude", "model": None, "fallback": []} for r in ROLES} if stored else {}
 
 
 def seats(state, role):
@@ -87,6 +87,7 @@ def seats(state, role):
 def save(state, entries):
     """Write some roles, and authorize the providers they name: choosing one for a role is the owner's authorization to use it."""
     checked = {r: check(r, e) for r, e in entries.items()}
+    _refuse(state, _refused(state) - {s["provider"] for e in checked.values() for s in (e, *e["fallback"])})
     merged = {**load(state), **checked}
     granted = set(_granted(state))
     for name in sorted({s["provider"] for e in checked.values() for s in (e, *e["fallback"])}):
@@ -99,7 +100,7 @@ def save(state, entries):
 
 
 def clear(state):
-    (Path(state) / "team.json").unlink(missing_ok=True)
+    atomic(Path(state) / "team.json", {})               # Claude in every role is a choice too: the default team does not come over it
     _withdraw(state, _granted(state), ())
 
 
@@ -117,8 +118,27 @@ def _withdraw(state, granted, named):
     atomic(Path(state) / "team-granted.json", sorted(set(granted) & set(named)))
 
 
-def directly(state, name):
+def _refused(state):
+    with contextlib.suppress(FileNotFoundError):
+        return set(json.loads((Path(state) / "team-refused.json").read_text()))
+    return providers.disabled(state)                     # by a version that did not keep this list
+
+
+def _refuse(state, names):
+    if names != _refused(state):
+        atomic(Path(state) / "team-refused.json", sorted(names))
+
+
+def unwelcome(state):
+    """Providers of the default team that the owner disabled by name in this project, which has no team of its own."""
+    if (Path(state) / "team.json").exists():
+        return []
+    return sorted(_refused(state) & {s["provider"] for e in default(state).values() for s in (e, *e["fallback"])})
+
+
+def directly(state, name, wanted=True):
     """The owner authorized, or refused, this provider by name: no longer the team's doing."""
+    _refuse(state, _refused(state) - {name} if wanted else _refused(state) | {name})
     if name in (granted := _granted(state)):
         atomic(Path(state) / "team-granted.json", [n for n in granted if n != name])
 
@@ -154,6 +174,56 @@ def apply(state, name):
     if name not in found:
         raise Wrong(f"no preset {name!r}; there are: {', '.join(found)}")
     return save(state, found[name])
+
+
+def propose(standing, near=()):
+    """A team from what this computer has: {provider: state}. Who is ready, or signed in on this computer and so one step away (`near`), comes
+    first; then who has no sign-in yet. The others are left out."""
+    def rank(name):
+        return 0 if standing.get(name) == "Login required" and name in near else {"Ready": 0, "Restricted": 0, "Login required": 1}.get(standing.get(name), 9)
+    out = {}
+    for role, wishes in WISHES.items():
+        able = [w for w in wishes if rank(parse(w)["provider"]) < 9]
+        able.sort(key=lambda w: rank(parse(w)["provider"]))                      # stable: the preference decides among equals
+        if able:
+            spare = [w for w in able[1:] if role in SUBSTITUTED and standing[parse(w)["provider"]] == "Ready" and not providers.SPECS[parse(w)["provider"]].attended]
+            out[role] = {**parse(able[0]), "fallback": [parse(w) for w in spare[:1]]}
+    return out if len(out) == len(ROLES) else {}
+
+
+def _default(state):
+    return Path(state).parent / "default-team.json"
+
+
+def default(state):
+    """The team the owner chose for every new project, or {}. One that no longer holds is not half used."""
+    try:
+        stored = json.loads(_default(state).read_text())
+        return {r: check(r, stored[r]) for r in ROLES}
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def use(state, entries, always=False):
+    """The whole team at once, as the owner confirmed it. `always`: new projects begin with it, with what was accepted here."""
+    if not isinstance(entries, dict) or set(entries) != set(ROLES) or not all(isinstance(e, dict) for e in entries.values()):
+        raise Wrong(f"a team names every role: {', '.join(ROLES)}")
+    now = save(state, entries)
+    if always:
+        atomic(_default(state), now)
+    return now
+
+
+def forget_default(state):
+    _default(state).unlink(missing_ok=True)
+
+
+def adopt(state):
+    """A project nobody gave a team gets the owner's default one. True when it did."""
+    if (Path(state) / "team.json").exists() or unwelcome(state) or not (chosen := default(state)):
+        return False
+    save(state, chosen)
+    return True
 
 
 def parse(text):

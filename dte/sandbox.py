@@ -8,14 +8,33 @@ needs. Which unit it is follows from what it may write:
 A worker's git is a private copy of `.git` mounted over the real one, with its own object store: it cannot touch
 other branches, hooks or config. `collect` brings in only the task's branch, after refusing anything planted there.
 Not covered (docs/dte-s09): kernel escapes, the network of agents, and what a credential given to an agent can do."""
-import json, os, shutil, subprocess, tempfile
+import functools, json, os, re, shutil, subprocess, tempfile
 from pathlib import Path
-from . import prices, providers
+from . import prices, profiles, providers
 from .gitio import git, DURABLE, ENV
 from .store import read_regular
 
 PACKAGE = Path(__file__).resolve().parents[1]
 TOOLS = (".local/bin", ".local/lib", ".local/share/claude", ".nvm", ".cargo/bin", ".rustup", ".kimi-code/bin", ".opencode/bin")
+# packages already downloaded for a toolchain: libraries only, the files with a registry's password are beside them and stay out
+# and each is shown only to a project whose own commands name the tool: what another project downloaded may be private
+CACHES = {r"\bmvnw?\b": (".m2/repository", ".m2/wrapper"), r"\bcargo\b": (".cargo/registry",), r"\bgo (test|build|vet|run)\b": ("go/pkg/mod",),
+          r"\b(dart|flutter)\b": (".pub-cache/hosted", ".pub-cache/hosted-hashes"), r"\bgradlew?\b": (".gradle/wrapper",)}
+GRADLE = "/dte-gradle"                      # where Gradle is told to look for them (detect.py)
+
+
+@functools.cache
+def layered():
+    """Can this bubblewrap put a layer over a folder that is thrown away afterwards (0.11, and a kernel that allows it)?"""
+    try:
+        return subprocess.run(["bwrap", "--ro-bind", "/", "/", "--overlay-src", "/usr/share", "--tmp-overlay", "/usr/share", "true"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def seen(source, place):
+    """Shown as it is; what is written there is thrown away, or refused where no layer can be made."""
+    return ["--overlay-src", source, "--tmp-overlay", place] if layered() else ["--ro-bind", source, place]
 
 
 AUTONOMY = ("--permission-mode=dontAsk", "--allowedTools=Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,Skill",
@@ -30,6 +49,7 @@ CODEX_CONFIG = '''# written by DTE before each start
 approval_policy = "never"
 default_permissions = "dte"
 cli_auth_credentials_store = "file"
+forced_login_method = "chatgpt"
 check_for_update_on_startup = false
 
 [permissions.dte.filesystem]
@@ -218,6 +238,7 @@ class Sandbox:
         reads = [home / t for t in TOOLS] + [Path(p) for p in self.policy["read"]] + [PACKAGE / "dte"]
         for path in reads:
             args += ["--ro-bind-try", path, path]
+        args += self._toolchain(home)
         if tid:                                             # a worker, or git run over its files
             if not self.private(tid).is_dir():
                 self.prepare(tid)
@@ -237,6 +258,9 @@ class Sandbox:
             args += ["--bind-try", path, path]
         for path in writable:
             args += ["--bind", path, path]
+        for path in writable:
+            if path.parent in (state / "worktrees", state / "verify") and path.is_dir():
+                args += self._installed(path)
         if agent:
             own = state / "agent-home" / (tid or review or ("missions" if planning else "roles"))
             cli = os.path.basename(str(argv[0]))        # a credential goes only to the CLI it was made for
@@ -268,6 +292,42 @@ class Sandbox:
             args = ["systemd-run", "--user", "--scope", "-q", "--collect", *[x for l in limits for x in ("-p", l)],
                     *swap, "--", *args]
         return [str(a) for a in args]
+
+    def _toolchain(self, home):
+        """What the project's own tools need from HOME: downloaded packages and, when a tool lives there, its folder."""
+        profile = profiles.load(self.p.state) or {}
+        runs = "\n".join([profile.get("test", ""), *(c["run"] for c in profile.get("checks", ()))])
+        args = [x for tool, kept in CACHES.items() if re.search(tool, runs) for c in kept if (home / c).is_dir() for x in seen(home / c, home / c)]
+        if re.search(r"\bgradlew?\b", runs) and (home / ".gradle/caches").is_dir():
+            args += ["--ro-bind", home / ".gradle/caches", GRADLE]
+        for tool in profile.get("tools", ()):
+            if not (found := shutil.which(tool)):
+                continue
+            for path in {Path(found).absolute().parent, Path(found).resolve().parent}:
+                root = path.parent if path.name == "bin" else path
+                # a folder of its own, never HOME, a hidden one that may hold anything, or the state of DTE
+                if root.is_relative_to(home) and root != home and not any(r == root or root.is_relative_to(r) for r in (home / t for t in TOOLS)) \
+                        and root.parent != home / ".local" and root != home / ".local" and not (root / ".git").is_file():
+                    args += seen(root, root)
+        return args
+
+    def _installed(self, tree):
+        """The packages installed beside the owner's code and ignored by Git: they are in no commit, and nothing can be downloaded here."""
+        args = []
+        for name in (profiles.load(self.p.state) or {}).get("uses", ()):
+            source, place = self.p.repo / name, tree / name
+            if not source.is_dir() or source.is_symlink() or not source.resolve().is_relative_to(self.p.repo) or not place.parent.is_dir() \
+                    or place.parent.resolve() != place.parent or place.is_symlink() or not self._ignored(name):
+                continue
+            args += seen(source, place)
+        return args
+
+    def _ignored(self, name):
+        return subprocess.run(["git", "-C", str(self.p.repo), "-c", "core.fsmonitor=false", "check-ignore", "-q", f"{name}/x"], capture_output=True, timeout=20).returncode == 0
+
+    def installed(self):
+        """When the packages last changed: a kept result of the tests is not one of other packages."""
+        return [f"{n}:{(self.p.repo / n).stat().st_mtime_ns}" for n in (profiles.load(self.p.state) or {}).get("uses", ()) if (self.p.repo / n).is_dir()]
 
     def _provider(self, name, directory, home):
         """What one provider's CLI gets: a home of this unit, its login read-only, and the way out to its own addresses."""

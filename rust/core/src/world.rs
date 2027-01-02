@@ -95,8 +95,6 @@ pub struct Api {
     pub output: Option<u64>,
     pub cache_read: Option<u64>,
     pub cache_write: Option<u64>,
-    pub usd: Option<f64>,
-    pub unpriced: u64,
 }
 
 /// Who a session was given to: the role, the provider and the model asked for.
@@ -128,8 +126,8 @@ pub struct World {
     pub events: VecDeque<Event>,
     pub handoffs: VecDeque<Handoff>,
     pub api: Option<Api>,
-    /// Owner's caps on requests, tokens and list-price dollars; None is no cap.
-    pub caps: (Option<u64>, Option<u64>, Option<f64>),
+    /// Owner's caps on requests and tokens; None is no cap.
+    pub caps: (Option<u64>, Option<u64>),
     pub limits: Vec<Limit>,
     pub sessions: HashMap<String, Session>,
     pub seats: HashMap<String, Seat>,
@@ -268,6 +266,17 @@ fn mission(m: &Value) -> Mission {
     }
 }
 
+/// What `dte/subscription.py` was told by a provider's own CLI.
+fn plan_limits(provider: &str, q: &Value) -> Vec<Limit> {
+    let at = q["at"].as_f64().unwrap_or(0.0);
+    (q["windows"].as_array().into_iter().flatten().take(16))
+        .filter_map(|l| {
+            let used_percent = l["used_percent"].as_f64().filter(|p| p.is_finite() && *p >= 0.0)?;
+            Some(Limit { provider: provider.into(), name: text(l, "name"), used_percent, resets_at: l["resets_at"].as_f64(), source: "its own CLI", at })
+        })
+        .collect()
+}
+
 /// `anthropic-ratelimit-*` response headers, kept by the broker exactly as received. Two families are understood:
 /// `...-<window>-utilization` (a fraction) and `...-<kind>-limit` with `-remaining`. Anything else is not shown.
 fn header_limits(record: &Value) -> Vec<Limit> {
@@ -326,11 +335,8 @@ impl Reader {
         if let Some((_, most)) = MODES.iter().find(|(n, _)| Some(*n) == mode.as_deref()) {
             w.ceiling = w.ceiling.min(*most);
         }
-        w.caps = (
-            Some(count(&policy, "api_max_requests").unwrap_or(500)).filter(|n| *n > 0),
-            Some(count(&policy, "api_max_tokens").unwrap_or(20_000_000)).filter(|n| *n > 0),
-            policy["api_max_usd"].as_f64().filter(|n| *n > 0.0),
-        );
+        w.caps =
+            (Some(count(&policy, "api_max_requests").unwrap_or(500)).filter(|n| *n > 0), Some(count(&policy, "api_max_tokens").unwrap_or(20_000_000)).filter(|n| *n > 0));
         w.tasks = ledger["tasks"].as_object().map(|o| o.iter().map(|(k, t)| task(k, t)).collect()).unwrap_or_default();
         w.next = scheduler::ready(&w.tasks.iter().map(|t| t.item.clone()).collect::<Vec<_>>()).0;
         w.roles = ledger["roles"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((clean(k), v.as_str()?.into()))).collect()).unwrap_or_default();
@@ -396,7 +402,10 @@ impl Reader {
             }
         }
         let reported = load("api-limits.json").map(|r| header_limits(&r)).unwrap_or_default();
-        for l in reported.into_iter().chain(w.sessions.values().flat_map(|s| s.limits.clone())) {
+        // of the plans, as each official CLI told it: one reading for all the projects of this computer
+        let plans = ["codex", "agy"].into_iter().filter_map(|p| Some((p, json::load(&self.state.parent()?.join(format!("quota-{p}.json")))?)));
+        let plans: Vec<Limit> = plans.flat_map(|(p, q)| plan_limits(p, &q)).collect();
+        for l in reported.into_iter().chain(plans).chain(w.sessions.values().flat_map(|s| s.limits.clone())) {
             // a window that ended says nothing about the current one; of two reports, the newer
             if l.resets_at.is_some_and(|r| r <= w.now) {
                 continue;
@@ -415,8 +424,6 @@ impl Reader {
             output: count(&u, "output"),
             cache_read: count(&u, "cache_read"),
             cache_write: count(&u, "cache_write"),
-            usd: u["usd"].as_f64(),
-            unpriced: count(&u, "unpriced").unwrap_or(0),
         });
         w
     }
@@ -447,5 +454,8 @@ mod tests {
             "anthropic-ratelimit-tokens-limit":"200","anthropic-ratelimit-tokens-remaining":"50","anthropic-ratelimit-unified-status":"allowed","anthropic-ratelimit-requests-limit":"9"}}"#).unwrap();
         let found: Vec<_> = header_limits(&r).into_iter().map(|l| (l.name, l.used_percent, l.resets_at)).collect();
         assert_eq!(found, [("5h".to_string(), 25.0, Some(900.0)), ("tokens".to_string(), 75.0, None)]);
+        let q = serde_json::json!({"at": 5, "ok": true, "windows": [{"name": "weekly", "used_percent": 12.0, "resets_at": null}, {"name": "5h"}]});
+        let found: Vec<_> = plan_limits("codex", &q).into_iter().map(|l| (l.name, l.used_percent, l.resets_at)).collect();
+        assert_eq!(found, [("weekly".to_string(), 12.0, None)], "a window without a figure is not shown as one");
     }
 }

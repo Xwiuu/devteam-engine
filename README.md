@@ -18,30 +18,30 @@ specifies, plans, builds and reviews it. Then the controller, which is a program
 before any of it counts. You decide what gets merged.
 
 > [!WARNING]
-> **3.1.0rc3 is experimental.** It makes the Command Center guide you from the first screen, and was tested with simulated agents only: no real mission has run with it.
-> In that mission Claude and Codex worked with real models, and the operator had to step in once. Autonomous delivery is not qualified.
+> **3.1.0rc4 is experimental.** It works on the subscriptions you already have. One small real mission went from an empty folder to an approved result by itself, with Claude and Codex;
+> Antigravity and Kimi were never tried with a real model. One small mission does not qualify autonomous delivery.
 > See [what is proven, simulated and pending](docs/guide/limitations.md).
 
 ![The Command Center: from an empty folder to a first mission, one question at a time; then a CTO, a Principal Engineer, four developers and the gates at work](docs/assets/demo.gif)
 
-*The Command Center at twice its speed. First, the real program in an empty folder, with stand-ins for Claude and Herdr. Then `dte tui --demo`: that mission and its figures are simulated, as its screens say.*
+*The Command Center at twice its speed. First, the real program in an empty folder, with stand-ins for Claude, Codex and Herdr. Then `dte tui --demo`: that mission and its figures are simulated, as its screens say.*
 
 ## Quick start
 
 **Just look.** On Linux x86-64 the demo needs no install, no account and no model:
 
 ```sh
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz
-curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc3/dte-3.1.0rc3.tar.gz.sha256
-sha256sum -c dte-3.1.0rc3.tar.gz.sha256 && tar xzf dte-3.1.0rc3.tar.gz
-./dte-3.1.0rc3/bin/dte-tui --demo        # q quits
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc4/dte-3.1.0rc4.tar.gz
+curl -fLO https://github.com/Xwiuu/devteam-engine/releases/download/v3.1.0rc4/dte-3.1.0rc4.tar.gz.sha256
+sha256sum -c dte-3.1.0rc4.tar.gz.sha256 && tar xzf dte-3.1.0rc4.tar.gz
+./dte-3.1.0rc4/bin/dte-tui --demo        # q quits
 ```
 
 **Install it.** No root, no Python packages:
 
 ```sh
-./dte-3.1.0rc3/install.sh                # copies into ~/.local
-dte login                                 # opens the browser; the token stays in memory
+./dte-3.1.0rc4/install.sh                # copies into ~/.local
+dte login                                 # opens the browser, once; the token stays out of the agents' reach
 dte doctor                                # says what is missing
 ```
 
@@ -51,16 +51,16 @@ The [installation guide](docs/guide/installation.md) covers each one, building f
 
 ## Your first mission
 
-Start with a new project, or with a repository you can afford to test, with everything committed. Python, Node, Go and Rust are
-recognised; for anything else, [say how to test it](docs/guide/installation.md#your-repository). A project without tests is fine: the first task has to bring them.
+Start with a new project, or with a repository you can afford to test, with everything committed. The language, or the several
+languages, and the real test commands are [found in its files](docs/guide/quality.md). In an empty folder the CTO chooses them from what you ask for. A project without tests is fine: the first task has to bring them.
 
 ```sh
 mkdir my-app && cd my-app                 # or go to a repository you have
 dte tui
 ```
 
-The Command Center asks one question at a time: create or choose the project, its tests, trust, sign-in, the team (Economy, Balanced, Maximum quality or your own) and a spending limit.
-Then it asks what to build, and shows the team, the limit and the risks before anything starts. `Ctrl+P` finds every command.
+The Command Center asks only what it cannot find out: where the project is, whether you trust it, and who is on the team. It shows which agents this computer has and proposes one for each role;
+change any of them, and save the team as the default for your next projects. Then it asks what to build. `Ctrl+P` finds every command.
 Write or paste what you want there, press `Ctrl+S` to look at what is about to start, and `Enter` starts it. If the CTO has a question, it appears there and you answer there.
 
 <details><summary>The same with commands</summary>
@@ -70,7 +70,6 @@ cd my-repository
 dte run "Reject unknown keys in the config file, with a clear error"
                                           # the first time it stops and asks for your trust
 dte trust                                 # your decision: agents may work here
-dte policy set api_max_usd 0.50           # a ceiling for the whole project, at list price
 dte run "Reject unknown keys in the config file, with a clear error"
                                           # switches this checkout to the branch mission/M1
 dte tui                                   # watch the team
@@ -136,31 +135,37 @@ credential. Model calls leave through a local broker that adds the token. Push, 
 This is not a guarantee: your code is sent to the model provider, a kernel or bubblewrap flaw voids the isolation, and there has been
 no external audit. The [security policy](SECURITY.md) lists what is and is not covered.
 
-## Cost and limits
+## Your subscriptions, and nothing else
 
-The broker stops Claude's model calls at your caps. **What other providers cost can be neither measured nor limited in US$**; the Command Center says so
-beside each one. Defaults per project: 500 requests, 20 million tokens and **no dollar cap until you set one**.
+DTE works with the plans you are signed in to. **It asks for no API key, buys nothing and has no price to show.** A provider that could only be used with an API key or
+with prepaid credits is refused, and the screen says why.
+
+The Usage screen shows how full each plan is and when it renews, with tokens, context, memory and CPU. What a provider does not tell is `N/A`.
+No new work begins at 95% of a limit, and Claude's calls stop at 98%. Then the next provider you authorized takes over, or the work is kept and goes on by itself when the plan renews.
+
+**One thing only you can guarantee:** if "extra usage" is on in your Claude account, turn it off there. DTE stops before the limit and at the first sign of extra usage, but the account decides what is charged.
 
 ```sh
-dte policy set api_max_usd 0.50           # or "Spending limit" in the Command Center; estimated at list price, not what a subscription is charged
-dte policy set api_model haiku            # only this family; then use `dte run --model haiku` (default: sonnet)
+dte provider list                         # who is ready, who needs a sign-in, who cannot be used and why
+dte policy set api_model haiku            # only this Claude family; then use `dte run --model haiku` (default: sonnet)
 dte policy set memory_max_mib 4096        # per agent; there is a process limit too
 ```
 
-The three ceilings (`api_max_*`) apply to a running team too, at its next pass. Other policies apply from the next `dte start`: if the controller is running, `dte stop` first. The same goes for `--model`.
+By default a project also stops at 500 calls and 20 million tokens of Claude. Those two apply to a running team at its next pass; the other policies, and `--model`, from the next `dte start`.
 
 ## Your team, your providers
 
-Each role can have its own provider, model and substitutes: screen 8 of the Command Center, or `dte team`. When a provider runs out of quota, fails or
-loses its login, the next on your list goes on with the same branch and the same work. Without a team, Claude holds every role.
+Each role has its own provider, model and substitute: the Team screen, or `dte team`. When a provider reaches its limit, fails or
+loses its login, the next on your list goes on with the same branch and the same work.
 
-| Provider | Tested | Limits |
+| Provider | Tested | In the default mode |
 |---|---|---|
-| **Claude Code** | real missions with earlier versions, a small one with 3.1.0rc1 | the caps above; your plan's limits are shown when it reports them |
-| Codex | one small real task, in 3.1.0rc1; off until you choose it; the agent can read the login it works with | the same as the row below |
-| Antigravity (`agy`), OpenCode, Kilo | **simulated only**; off until you choose them; the agent can read the login it works with | workers, memory and output tokens; the dollar cap covers Claude only |
-| Kimi | **simulated only**; advice roles with you present, because its terms allow interactive use only | the same |
-| Ollama | not available: it serves models and cannot work by itself | none |
+| **Claude Code** | real missions, the last with 3.1.0rc4 | a Claude plan, through `dte login` |
+| **Codex** | real, as developer and reviewer, with 3.1.0rc4 | a ChatGPT plan, through the login you have; the agent can read it. Refused when the account has credits |
+| Antigravity (`agy`) | detected and refused for real; **its work only simulated** | needs one sign-in for DTE; paid credits are switched off |
+| Kimi Code | detected for real; **its work only simulated** | only DevOps, QA, Security and Release, with you present: its terms allow interactive use only |
+| OpenCode, Kilo | detected for real; work simulated | refused: they use API keys or prepaid credits |
+| Ollama | not available | it serves models and cannot work by itself |
 
 [Providers and team](docs/guide/providers.md) explains sign-ins, substitution and what is not protected.
 
@@ -175,7 +180,8 @@ One run each. The 3.0 rows are the same Rust task with a small model (Haiku). Si
 | 3.0.0rc9 | no | 113/113 | the code was done; the final decision waited for ever at a permission question |
 | 3.0.0rc10 | not run | not run | that question is now refused, shown with the real Claude Code and a fake model |
 | 3.1.0rc1 | no | none existed | another, much smaller task in Python, with Claude (Opus, Sonnet) and Codex: approved after 7 min, for US$ 0.49 of Claude. The first final decision was cut by a cost cap, and the operator changed the model |
-| **3.1.0rc3** | **not run** | not run | guided start; simulated agents only |
+| **3.1.0rc4** | **yes, 5 min** | none existed | from an empty folder, a small command in Python, by Claude (Opus decides, Sonnet plans) and Codex. The first final decision was a NO GO for a real defect; it was corrected and approved with nobody stepping in |
+| 3.1.0rc3 | not run | not run | guided start; simulated agents only |
 | 3.1.0rc2 | not run | not run | fixes what that mission found; simulated agents only |
 
 Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.7 times as long and showed no better quality.
@@ -184,7 +190,7 @@ Against Claude Code alone, on one task, rc6 cost 15% less at list price, took 2.
 
 Features are frozen. What comes next is proof, in this order and without dates:
 
-1. A real mission that finishes by itself with the current version, first with Claude and then with each other provider.
+1. Larger real missions that finish by themselves, and a first one with Antigravity.
 2. The same on other Linux distributions. [Reports are welcome](https://github.com/Xwiuu/devteam-engine/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 3. An integration suite that contributors can run.
 

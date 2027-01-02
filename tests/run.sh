@@ -7,7 +7,7 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 export out
 slow="tests/test_bench07_final_gate.py tests/test_bench08_answers.py tests/test_bench05_fixes.py tests/test_s11_mission.py tests/test_s12_research.py tests/test_s11_recovery.py tests/test_s16_planning.py
 tests/test_s19_gates.py tests/test_s20_recovery.py tests/test_s17_modes.py tests/test_s18_cost.py tests/test_s21_review.py
-tests/test_s10_release.py tests/test_s08_quality.py tests/test_s13_remote.py tests/test_s09r1_network.py"
+tests/test_s10_release.py tests/test_s08_quality.py tests/test_s13_remote.py tests/test_s09r1_network.py tests/test_s36_home.py tests/test_s37_guide.py"
 [ $# -gt 0 ] || set -- tests/test_*.py
 parts() {
   for i in 0 1 2 3 4 5 6 7; do for f in $slow; do case " $* " in *" $f "*) echo "$f $i/8";; esac; done; done

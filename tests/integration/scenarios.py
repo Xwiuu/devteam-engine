@@ -590,7 +590,7 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
     repo.mkdir(); token.write_text(TOKEN); token.chmod(0o600)
     task_ = lambda tid, files, check, deps: {"id": tid, "text": f"build {tid}", "scope": sorted(files), "deps": deps, "contract": {
         "objective": tid, "tdd": {"required": True, "tests": [f for f in files if "test" in f]}, "criteria": [{"id": "C1", "text": "it answers", "check": {"run": check}}]}}
-    spec = {"objective": "a small library", "requirements": ["add"], "acceptance": ["it adds"], "risks": []}
+    spec = {"objective": "a small library", "requirements": ["add"], "acceptance": ["it adds"], "risks": [], "stack": language, "stack_why": "the mission asks for it"}
     for name, answer in {"spec": [{**spec, "questions": ["Which numbers?"]}, spec],
                          "plan": {"tasks": [task_("a", made["first"], made["checks"][0], []), task_("b", made["second"], made["checks"][1], ["a"])]},
                          # every item of the mission needs its evidence: a GO without it is refused
@@ -614,23 +614,25 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
             dte("policy", *rule, cwd=repo)
         press("r", then="Do you trust this folder?"); time.sleep(1); press("Enter", then="please confirm")
         assert str(repo) in screen(), screen()                # which folder, before the answer
-        press("y", then="Which language will this project use?"); time.sleep(1)
-        for _ in range(("python", "node").index(language)):
-            tmux("send-keys", "-t", "e", "Down")
-        press("Enter", then="How should your team work?"); time.sleep(1)
-        # the team: DEVELOPERS becomes codex
-        tmux("send-keys", "-t", "e", "Down", "Down"); press("Enter", then="providers"); tmux("send-keys", "-t", "e", "Down", "Down", "Down"); press("Enter", then="Choose provider and model")
-        time.sleep(1); press("Enter", then="first choice"); time.sleep(1)
-        for _ in range(12):
-            if any("> codex" in l for l in screen().split("\n")):
-                break
-            tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
-        press("Enter", then="the agents can read its login"); press("y", then="developers           codex")
+        press("y", then="Who should be on your team?"); time.sleep(1)
+        asked = screen()                                      # never about money or the language
+        assert "Ready: Claude Code, Codex" in asked and "Codex, then Claude Code, sonnet" in asked and not any(w in asked for w in ("US$", "Which language")), asked
+        def select(text):
+            for _ in range(20):
+                if any(l.lstrip("│┃ ").startswith("> " + text) for l in screen().split("\n")) or "> " + text in screen():
+                    return
+                tmux("send-keys", "-t", "e", "Down"); time.sleep(.3)
+            raise AssertionError(f"no {text} in\n{screen()}")
+        select("Reviewer"); press("Enter", then="who does it?"); time.sleep(1)      # the reviewer: from Codex to Claude
+        select("Claude Code"); press("Enter", then="which model?"); time.sleep(1)
+        select("opus"); press("Enter", then="Reviewer            Claude Code, opus"); time.sleep(1)
+        tmux("send-keys", "-t", "e", "Up", "Up", "Up"); time.sleep(.5); select("Save as default team")
+        press("Enter", then="can read its login"); press("y", then="What are we building today?")
         words = "\n".join(f"{n}. the library adds numbers, requirement {n}" for n in range(400))
         (HOME / "words").write_text(words)
-        press("n", then="What are we building today?"); tmux("load-buffer", str(HOME / "words")); tmux("paste-buffer", "-p", "-t", "e")
+        tmux("load-buffer", str(HOME / "words")); tmux("paste-buffer", "-p", "-t", "e")
         assert until(lambda: f"{len(words)} of 60000" in screen(), 20), screen()
-        press("C-s", then="No spending limit"); assert "cannot measure or limit" in screen(), screen(); time.sleep(1)     # it reads the project once more
+        press("C-s", then="can be read by the agents"); assert "US$" not in screen() and "Codex 5h 10%" in screen(), screen(); time.sleep(1)     # it reads the project once more
         press("Enter", then="needs an answer", seconds=90)
         project = Project.open(repo)
         read = lambda: json.loads((project.state / "mission.json").read_text())
@@ -639,6 +641,8 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
         ended = until(lambda: seen.update(w for w in ("codex/", "claude/") if w in screen()) or read()["phase"] in ("DONE", "BLOCKED"), 200)
         m, ledger = read(), Store(project.state).load()
         press("1", then="DONE")
+        kept = json.loads((project.state.parent / "default-team.json").read_text())
+        chosen = (m.get("stack") or {}).get("kind"), json.loads((project.state / "profile.json").read_text())["name"], kept["REVIEWER"]["model"]
         built = all((repo / f).exists() for f in (*made["first"], *made["second"]))
         by = {t["provider"] for t in ledger["tasks"].values()}
         counted = [t["evidence"]["tests"] for t in ledger["tasks"].values()]
@@ -652,10 +656,10 @@ def from_an_empty_folder_to_a_delivery_candidate(language):
         left = [p.pid for p in procs.snapshot().owned(project.id)]
         leaked = [str(f) for d in (repo, project.state) for f in d.rglob("*") if f.is_file() and not f.is_symlink() and TOKEN.encode() in f.read_bytes()]
         gates = {k: g["state"] for k, g in m.get("gates", {}).items()}
-        ok = (ended and m["phase"] == "DONE" and m["text"] == words and m["answers"][0]["answer"] == "All of them" and bool(m.get("foundation")) and built
+        ok = (ended and m["phase"] == "DONE" and m["text"] == words and m["answers"][0]["answer"] == "All of them" and bool(m.get("foundation")) and built and chosen == (language, language, "opus")
               and by == {"codex"} and min(counted) >= 1 and gates.get("QA") == "PASS" and not left and not leaked)
         return ok, (f"phase={m['phase']} why={m['why']!r} foundation={m.get('foundation')!r} whole_paste={m['text'] == words} developers={by} tests={counted} "
-                    f"gates={gates} left={left} token_found_in={leaked}" + ("" if ok else dte("progress", cwd=repo) + screen()))
+                    f"stack_and_team={chosen} gates={gates} left={left} token_found_in={leaked}" + ("" if ok else dte("progress", cwd=repo) + screen()))
     except Exception:
         print(dte("progress", cwd=repo, check=False)[-3000:])
         raise

@@ -78,8 +78,11 @@ pub struct App {
     pub guide: bool,
     pub choice: usize,
     asking: String,
-    /// The team, and the spending limit, were left for later.
-    pub skipped: [bool; 2],
+    /// The team being chosen; `touched`: by the person, so that a new reading of the computer does not undo it.
+    pub crew: Value,
+    touched: bool,
+    /// The whole team is being chosen again, although there is one.
+    pub picking: bool,
     /// On the Overview: 0 is the mission's text, the others the buttons under it.
     pub focus: usize,
     pub kind: Purpose,
@@ -142,7 +145,9 @@ impl App {
             guide: false,
             choice: 0,
             asking: String::new(),
-            skipped: [false; 2],
+            crew: Value::Null,
+            touched: false,
+            picking: false,
             focus: 0,
             kind: Purpose::Mission,
             trouble: String::new(),
@@ -190,8 +195,8 @@ impl App {
             self.row = todo(&setup);
         }
         let first = self.setup.is_none();
-        if self.setup.as_ref().is_some_and(|s| s["origin"] == "earlier") && setup["origin"] != "earlier" {
-            self.skipped = [true; 2]; // "keep everything" was the answer to these two as well
+        if !self.touched {
+            self.crew = Some(control::crew(&setup)).filter(|t| t.as_object().is_some_and(|t| !t.is_empty())).unwrap_or(&setup["proposal"]).clone();
         }
         self.setup = Some(setup);
         self.trouble.clear();
@@ -212,7 +217,7 @@ impl App {
             Some((key, first, labels)) => {
                 if key != self.asking {
                     self.choice = first;
-                } else if labels != self.offered {
+                } else if labels != self.offered && !(key == "team" && labels.len() == self.offered.len()) {
                     self.choice = self.offered.get(self.choice).and_then(|old| labels.iter().position(|l| l == old)).unwrap_or(first);
                 }
                 (self.asking, self.offered) = (key, labels);
@@ -237,19 +242,6 @@ impl App {
     /// What the middle of the Overview says: always when it waits for a person, otherwise while no developer needs the place.
     pub fn now(&self) -> Option<guide::Now> {
         guide::now(self).filter(|n| n.urgent || self.members.len() <= 6)
-    }
-
-    /// Providers at work, or chosen, whose cost nobody measures: the figures in US$ leave them out.
-    pub fn unpriced(&self) -> Vec<String> {
-        let none = Value::Null;
-        let seats = self.setup.as_ref().unwrap_or(&none)["team"].as_object().into_iter().flat_map(|t| t.values());
-        let allowed = control::list(self.setup.as_ref().unwrap_or(&none), "providers").iter().filter(|p| p["authorized"] == true).map(|p| text(p, "id"));
-        let chosen = seats.flat_map(|s| control::list(s, "fallback").iter().chain([s]).map(|x| text(x, "provider")).collect::<Vec<_>>());
-        let mut out: Vec<String> =
-            chosen.chain(allowed).chain(self.world.sessions.values().map(|s| s.provider.clone())).filter(|p| !p.is_empty() && p != "claude").collect();
-        out.sort();
-        out.dedup();
-        out
     }
 
     fn step(&mut self, by: isize) {
@@ -370,7 +362,7 @@ impl App {
             KeyCode::Char('s') if self.repo.is_some() => return self.perform(Do::Guide),
             KeyCode::Char('p') if self.tab == TEAM => {
                 let items = control::presets(self.setup.as_ref().unwrap_or(&Value::Null));
-                self.menu("team presets", items);
+                self.menu("saved teams", items);
             }
             KeyCode::Char('x') => self.menu("what now", self.actions()),
             KeyCode::Char('r') => return Act::Refresh,
@@ -393,7 +385,7 @@ impl App {
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('q') => return self.leave(Do::Quit),
             KeyCode::Esc => {
-                self.guide = false;
+                (self.guide, self.picking, self.touched) = (false, false, false);
                 self.home();
                 self.notice = "the setup can wait: Finish the setup opens it again".into();
             }
@@ -603,11 +595,8 @@ impl App {
             .iter()
             .map(|(n, class, _)| (format!("Try {n} again (paused: {class})"), Do::Job(Job::new(&format!("clear the pause of {n}"), &["provider", "reset", n]))));
         out.extend(down);
-        if control::list(setup, "steps").iter().any(|s| s["id"] == "budget" && !control::list(s, "actions").is_empty()) {
-            out.push(("Spending limit".into(), Do::Menu("spending limit, for the whole project".into(), guide::limits(setup))));
-        }
         out.push(("Team: who does what".into(), Do::Show(TEAM)));
-        out.push(("Team presets".into(), Do::Menu("team presets".into(), control::presets(setup))));
+        out.push(("Saved teams".into(), Do::Menu("saved teams".into(), control::presets(setup))));
         out.push(("Project settings".into(), Do::Show(SETUP)));
         out.push(("Projects".into(), Do::Menu("projects".into(), control::projects(setup))));
         out.push(("Look again".into(), Do::Refresh));
@@ -630,13 +619,13 @@ impl App {
         }
         let (Some((kind, v)), Some(setup)) = (self.rows().into_iter().nth(self.row), self.setup.clone()) else { return Act::None };
         let (title, mut items) = match kind {
+            "role" if setup["team"].as_object().is_none_or(|t| t.is_empty()) && self.commands() => return self.perform(Do::Pick), // the whole team first
             "role" => (v.as_str().unwrap_or("").to_string(), control::role_menu(&setup, v.as_str().unwrap_or(""))),
             "provider" => (text(&v, "label"), control::provider_menu(&v)),
             _ if v["id"] == "team" => {
                 self.show(TEAM);
                 return Act::None;
             }
-            _ if v["id"] == "budget" && !control::list(&v, "actions").is_empty() => (text(&v, "title"), guide::limits(&setup)),
             _ => (text(&v, "title"), control::offers(&v)),
         };
         if items.len() == 1 && self.commands() {
@@ -662,7 +651,6 @@ impl App {
                 self.compose();
             }
             Do::Guide => {
-                self.skipped = [false; 2];
                 self.guide = guide::page(self).is_some();
                 self.turn();
                 if !self.guide {
@@ -670,14 +658,23 @@ impl App {
                     self.notice = "nothing is missing. Select a line and press enter to change it".into();
                 }
             }
-            Do::Skip => {
-                self.skipped[(self.asking == "limit") as usize] = true;
+            Do::Pick => {
+                (self.picking, self.touched) = (true, false);
+                if let Some(s) = self.setup.clone() {
+                    self.learn(s);
+                }
+                self.guide = true;
                 self.turn();
             }
-            Do::Custom => {
-                (self.skipped[0], self.guide) = (true, false);
-                self.show(TEAM);
+            Do::Seat(role, first, seat) => {
+                (self.crew, self.touched) = (control::seated(self.crew.take(), &role, first, seat), true);
+                self.turn();
             }
+            Do::Crew(team) => {
+                (self.crew, self.touched) = (team, true);
+                self.turn();
+            }
+            Do::Use(always) => return self.take(always),
             Do::Review => return self.review(),
             Do::Send => return self.send(self.kind),
             Do::Edit => self.compose(),
@@ -700,6 +697,27 @@ impl App {
                 return Act::Refresh;
             }
         }
+        Act::None
+    }
+
+    /// The team on the screen, whole, in one command; first what has to be agreed to is said.
+    fn take(&mut self, always: bool) -> Act {
+        let Some(setup) = &self.setup else { return Act::None };
+        let mut team = self.crew.clone();
+        for seat in team.as_object_mut().into_iter().flat_map(|t| t.values_mut()) {
+            for f in seat["fallback"].as_array_mut().into_iter().flatten() {
+                f["accepted"] = true.into(); // the sentence below says who takes over by itself
+            }
+        }
+        let agreed = control::accepted(setup, &team);
+        let mut args = vec!["team", "use", "-"];
+        args.extend(always.then_some("--default"));
+        let job = Job { input: Some(team.to_string()), ..Job::new("choose the team", &args) };
+        if agreed.is_empty() {
+            return self.run(job);
+        }
+        let every = if always { "\nEvery new project begins with this team, and with what you accept here." } else { "" };
+        self.modal = Some(Modal::Confirm { text: format!("Use this team?\n{}{every}", agreed.join("\n")), what: Do::Job(job) });
         Act::None
     }
 
@@ -734,8 +752,7 @@ impl App {
         Act::None
     }
 
-    pub const REVIEW: [(&'static str, Do); 4] =
-        [("Start mission", Do::Send), ("Edit the text", Do::Edit), ("Spending limit", Do::Skip), ("Configure team", Do::Show(TEAM))];
+    pub const REVIEW: [(&'static str, Do); 3] = [("Start mission", Do::Send), ("Edit the text", Do::Edit), ("Configure team", Do::Show(TEAM))];
 
     fn review_press(&mut self, n: usize) -> Act {
         match n {
@@ -747,13 +764,7 @@ impl App {
             }
             0 if self.setup.as_ref().is_some_and(|s| s["ready"] != true) => return self.review(),
             0 => return self.perform(Do::Send),
-            2 => {
-                self.modal = None;
-                let amounts = guide::limits(self.setup.as_ref().unwrap_or(&Value::Null));
-                self.menu("spending limit, for the whole project", amounts);
-                self.waiting.push_front(Modal::Review { at: 0 }); // and back here
-            }
-            _ => return self.perform(App::REVIEW[n.min(3)].1.clone()),
+            _ => return self.perform(App::REVIEW[n.min(2)].1.clone()),
         }
         Act::None
     }
@@ -826,6 +837,9 @@ impl App {
                 self.waiting.push_back(Modal::Ask { text: question.clone(), job: again, line });
             }
             return Act::None;
+        }
+        if job.args.starts_with(&["team".into(), "use".into()]) {
+            (self.picking, self.touched) = (false, false);
         }
         if let Some(purpose) = job.draft {
             let draft = &mut self.drafts[purpose.draft()];
@@ -1140,31 +1154,111 @@ mod tests {
         app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row: row as u16, modifiers: KeyModifiers::NONE })
     }
 
+    fn first_time() -> Value {
+        let mut s = setup(false);
+        s["steps"][4]["state"] = "done".into();
+        s["steps"][5]["state"] = "todo".into();
+        s["team"] = Value::Null;
+        s["providers"][1]["models"] = serde_json::json!(["gpt-6.3"]);
+        s["proposal"] = control::simulated()["team"].clone();
+        s["proposal"]["DEVELOPERS"] = serde_json::json!({"provider": "agy", "model": null, "fallback": [{"provider": "codex", "model": null}]});
+        let agy = r#"{"id":"agy","label":"Antigravity","installed":true,"state":"Login required","why":"signed in on this computer","protection":"exposed","models":["gemini-4"],"windows":[]}"#;
+        let kimi = r#"{"id":"kimi","label":"Kimi Code","installed":true,"state":"Restricted","why":"x","attended":"a person has to be there","protection":"exposed"}"#;
+        let kilo = r#"{"id":"kilo","label":"Kilo Code","installed":true,"state":"Unavailable","why":"prepaid credits","protection":"exposed"}"#;
+        for p in [agy, kimi, kilo] {
+            s["providers"].as_array_mut().unwrap().push(serde_json::from_str(p).unwrap());
+        }
+        s
+    }
+
+    fn pick(app: &mut App, label: &str) -> Act {
+        let Some(Modal::Menu { items, at, .. }) = &mut app.modal else { panic!("no menu for {label}") };
+        *at = items.iter().position(|(l, _)| l.starts_with(label)).unwrap_or_else(|| panic!("no {label} in {items:?}"));
+        press(app, Enter)
+    }
+
     #[test]
-    fn a_new_project_is_guided_to_the_text_field_one_question_at_a_time() {
+    fn a_new_project_is_asked_who_does_what_and_never_for_money_or_a_language() {
         let mut app = App::new(World::default());
         app.repo = Some("/r".into());
         assert!(app.now().unwrap().title.contains("Looking"));
-        let mut s = setup(false);
-        s["steps"][4]["actions"] = serde_json::from_str(r#"[{"label":"Use python","args":["profile","set","python"]}]"#).unwrap();
-        (s["team"], s["cap"]) = (Value::Null, 0.0.into());
-        s["quick"] = serde_json::from_str(r#"[{"id":"economy","label":"Economy"},{"id":"balanced","label":"Balanced"}]"#).unwrap();
+        let mut s = first_time();
         app.learn(s.clone());
-        assert!(app.guide);
-        assert!(matches!(press(&mut app, Enter), Act::Run(j) if j.args == ["profile", "set", "python"]));
-        (s["ready"], s["steps"][4]["state"]) = (true.into(), "done".into());
-        app.learn(s.clone());
-        assert!(matches!(press(&mut app, Enter), Act::Run(j) if j.args == ["team", "preset", "balanced"]), "the recommended one comes first");
-        s["team"] = control::simulated()["team"].clone();
-        app.learn(s.clone());
-        assert!(matches!(press(&mut app, Enter), Act::Run(j) if j.args == ["policy", "set", "api_max_usd", "5"]));
-        for _ in 0..9 {
-            press(&mut app, Down); // no limit
+        let seen = drawn(&mut app, 120, 40);
+        for shown in [
+            "Who should be on your team?",
+            "Ready: Claude Code, Codex",
+            "Login required: Antigravity",
+            "Restricted: Kimi Code",
+            "Unavailable: Kilo Code",
+            "Save as default team",
+            "Claude Code, opus",
+            "Antigravity, then Codex  [Login required]",
+        ] {
+            assert!(seen.contains(shown), "{shown}: {seen}");
+        }
+        let small = drawn(&mut app, 80, 24);
+        assert!(small.contains("> Use this team") && small.contains("Research Lead"), "{small}");
+        assert!(!["US$", "list price", "pending limit"].iter().any(|w| seen.contains(w) || small.contains(w)), "{seen}");
+        for _ in 0..5 {
+            press(&mut app, Down); // the developers
         }
         press(&mut app, Enter);
-        assert!(!app.guide && app.focus == 0 && app.now().unwrap().field);
+        pick(&mut app, "Codex");
+        pick(&mut app, "gpt-6.3");
+        assert!(app.modal.is_none() && app.guide && app.choice == 5, "back to the role that was changed");
+        assert_eq!(app.crew["DEVELOPERS"], serde_json::json!({"provider": "codex", "model": "gpt-6.3", "fallback": []}), "nobody stands in for himself");
+        press(&mut app, Enter);
+        pick(&mut app, "Kimi Code");
+        assert!(matches!(&app.modal, Some(Modal::Output { text, .. }) if text.contains("a person has to be there")), "never on its own");
+        press(&mut app, Esc);
+        press(&mut app, Enter);
+        pick(&mut app, "Substitute");
+        pick(&mut app, "Claude Code");
+        pick(&mut app, "sonnet");
+        app.learn(s.clone());
+        assert_eq!(app.crew["DEVELOPERS"]["fallback"][0]["provider"], "claude", "reading the computer again undoes nothing");
+        for _ in 0..4 {
+            press(&mut app, Up);
+        }
+        assert_eq!(press(&mut app, Enter), Act::None);
+        let Some(Modal::Confirm { text, .. }) = &app.modal else { panic!() };
+        for said in ["Codex: the agents that use it can read its login", "Claude Code, sonnet for developers", "Every new project begins"] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        let Act::Run(job) = press(&mut app, Char('y')) else { panic!() };
+        assert_eq!(job.args, ["team", "use", "-", "--default"]);
+        let sent: Value = serde_json::from_str(job.input.as_ref().unwrap()).unwrap();
+        assert!(sent["DEVELOPERS"]["fallback"][0]["accepted"] == true && sent["CTO"]["model"] == "opus");
+        app.done(&job, true, String::new());
+        (s["team"], s["ready"], s["steps"][5]["state"]) = (sent, true.into(), "done".into());
+        app.learn(s);
+        assert!(!app.guide && app.focus == 0 && app.now().unwrap().field, "the mission comes next");
         words(&mut app, "q?1nx");
         assert_eq!(app.drafts[0].text(), "q?1nx");
+    }
+
+    #[test]
+    fn a_team_can_be_chosen_again_and_left_as_it_was() {
+        let mut app = app(true);
+        app.perform(Do::Pick);
+        assert!(app.guide && app.crew == control::simulated()["team"]);
+        app.perform(Do::Seat("QA".into(), true, Some(("claude".into(), String::new()))));
+        press(&mut app, Esc);
+        assert!(!app.guide && !app.picking && app.now().unwrap().field);
+        app.perform(Do::Pick);
+        assert_eq!(app.crew["QA"]["provider"], "codex");
+    }
+
+    #[test]
+    fn a_computer_without_any_plan_says_so_and_offers_to_look_again() {
+        let mut s = first_time();
+        s["proposal"] = serde_json::json!({});
+        let mut app = App::new(World::default());
+        app.repo = Some("/r".into());
+        app.learn(s);
+        assert!(drawn(&mut app, 120, 40).contains("No provider here can work on a plan"));
+        assert_eq!(press(&mut app, Enter), Act::Refresh);
     }
 
     #[test]
@@ -1177,7 +1271,7 @@ mod tests {
         assert!(drawn(&mut app, 120, 40).contains("Tests: simulated: python"));
         assert!(matches!(press(&mut app, Enter), Act::Run(j) if j.args == ["setup", "seen"]));
         let mut s = setup(true);
-        (s["team"], s["cap"]) = (Value::Null, 0.0.into());
+        s["team"] = Value::Null;
         app.learn(s);
         assert!(!app.guide, "nothing else is asked");
     }
@@ -1205,12 +1299,6 @@ mod tests {
         assert_eq!(press(&mut app, Enter), Act::Refresh);
         assert_eq!(held(&mut app, Enter), Act::None);
         assert!(matches!(app.modal, Some(Modal::Review { .. })), "still to be read");
-        press(&mut app, Right);
-        press(&mut app, Right);
-        assert_eq!(press(&mut app, Enter), Act::None);
-        assert_eq!(held(&mut app, Enter), Act::None, "no amount was chosen");
-        assert!(matches!(app.modal, Some(Modal::Menu { .. })));
-        press(&mut app, Esc);
         app.entered = None;
         assert!(matches!(press(&mut app, Enter), Act::Run(_)));
     }
@@ -1245,27 +1333,18 @@ mod tests {
     }
 
     #[test]
-    fn the_recommended_team_is_the_one_enter_takes() {
-        let mut s = setup(true);
-        s["team"] = Value::Null;
-        s["quick"] = serde_json::json!([{"id": "balanced", "label": "Balanced"}, {"id": "maximum-quality", "label": "Maximum quality"}]);
-        let mut app = App::new(World::default());
-        app.repo = Some("/r".into());
-        app.learn(s);
-        let Act::Run(job) = press(&mut app, Enter) else { panic!() };
-        assert_eq!(job.args, ["team", "preset", "balanced"]);
-    }
-
-    #[test]
-    fn a_reached_limit_is_said_over_the_team_and_removing_one_is_confirmed() {
+    fn a_reached_limit_is_said_over_the_team_and_can_be_raised() {
         let mut app = App::new(crate::demo::world(20.0, 1e9));
         app.world.demo = false;
         app.world.down = vec![("claude".into(), "PROJECT_LIMIT".into(), None)];
         (app.repo, app.setup) = (Some("/r".into()), Some(setup(true)));
-        assert!(app.members.len() > 6 && app.now().unwrap().text.contains("limit was reached"));
+        assert!(app.members.len() > 6 && app.now().unwrap().text.contains("tokens was reached"));
         assert!(guide::next(&app).unwrap().0.contains("press x"));
-        let removing = |cap: f64| guide::limits(&serde_json::json!({"cap": cap})).pop().unwrap().1;
-        assert!(matches!(removing(5.0), Do::Confirm(..)) && matches!(removing(0.0), Do::Job(_)));
+        let (label, what) = app.now().unwrap().buttons.remove(0);
+        assert!(
+            label.starts_with("Raise")
+                && matches!(what, Do::Menu(_, items) if matches!(&items[0].1, Do::Job(j) if j.args == ["policy", "set", "api_max_requests", "1000"]))
+        );
     }
 
     #[test]
@@ -1371,7 +1450,7 @@ mod tests {
         s["exposes"] = serde_json::json!({"claude": ["Codex"]});
         let Do::Menu(_, first) = &control::role_menu(&s, "QA")[0].1 else { panic!() };
         assert!(first.len() == 1 && matches!(&first[0].1, Do::Confirm(t, _) if t.contains("read its login")));
-        assert!(matches!(&control::presets(&s)[0].1, Do::Confirm(t, _) if t.contains("Codex: the agents can read its login")));
+        assert!(matches!(&control::presets(&s).last().unwrap().1, Do::Confirm(t, _) if t.contains("Codex: the agents that use it can read its login")));
         s["providers"][0]["authorized"] = true.into();
         let Do::Menu(_, first) = &control::role_menu(&s, "QA")[0].1 else { panic!() };
         assert!(matches!(first[0].1, Do::Job(_)));
@@ -1409,14 +1488,14 @@ mod tests {
     fn the_review_names_every_risk_and_shows_it_before_it_starts() {
         let mut app = app(true);
         let mut s = setup(true);
-        s["cap"] = 0.0.into();
+        s["providers"][0]["windows"] = serde_json::json!([{"name": "5h", "used_percent": 31.0}]);
         s["providers"][1]["ready"] = false.into();
         s["providers"][1]["why"] = "not signed in".into();
         app.setup = Some(s);
         app.paste("build it");
         with(&mut app, 's');
         let seen = drawn(&mut app, 130, 40);
-        for risk in ["No spending limit", "Codex is not ready: not signed in", "cannot measure or limit", "login can be read", "build it  (8 characters)"] {
+        for risk in ["Claude Code 5h 31%", "Codex is not ready", "not signed in", "login can be read", "build it  (8 characters)"] {
             assert!(seen.contains(risk), "{risk}: {seen}");
         }
         drawn(&mut app, 60, 12);
@@ -1611,23 +1690,23 @@ mod tests {
     }
 
     #[test]
-    fn the_spending_limit_is_set_from_the_screen_and_says_whom_it_leaves_out() {
-        let mut app = app(true);
-        let mut setup = app.setup.clone().unwrap();
-        for s in setup["steps"].as_array_mut().unwrap().iter_mut().filter(|s| s["id"] == "budget") {
-            *s = serde_json::from_str(r#"{"id":"budget","title":"Spending limit","state":"done","detail":"none","actions":[{"label":"Set the limit","args":["policy","set","api_max_usd"],"ask":"US$"}]}"#).unwrap();
+    fn usage_shows_every_plan_and_never_a_price() {
+        let mut app = App::new(crate::demo::world(20.0, 1e9));
+        let mut s = first_time();
+        s["providers"][2]["state"] = "Ready".into();
+        app.setup = Some(s);
+        app.show(3);
+        app.world.down = vec![("codex".into(), "QUOTA_EXHAUSTED".into(), Some(app.world.now + 3600.0))];
+        let seen = drawn(&mut app, 150, 40);
+        for shown in ["weekly", "left", "renews", "Paused 60m00s", "fullest context", "RAM", "CPU", "agy"] {
+            assert!(seen.contains(shown), "{shown}: {seen}");
         }
-        app.learn(setup);
-        let (_, what) = app.actions().into_iter().find(|(l, _)| l == "Spending limit").unwrap();
-        app.perform(what);
-        for _ in 0..3 {
-            press(&mut app, Down);
+        assert!(seen.lines().any(|l| l.contains("agy") && l.contains("Ready") && l.contains("N/A")), "{seen}");
+        for tab in 0..TABS.len() {
+            app.show(tab);
+            let seen = drawn(&mut app, 150, 40);
+            assert!(!["US$", "list price", "pending limit", "$0"].iter().any(|w| seen.contains(w)), "{seen}");
         }
-        press(&mut app, Enter);
-        words(&mut app, "0.50");
-        let Act::Run(job) = press(&mut app, Enter) else { panic!() };
-        assert_eq!(job.args, ["policy", "set", "api_max_usd", "0.50"]);
-        assert_eq!(app.unpriced(), ["codex"]);
     }
 
     #[test]

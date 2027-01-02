@@ -13,6 +13,7 @@ BY_ERROR = {"billing_error": QUOTA_EXHAUSTED, "authentication_failed": AUTH_REQU
             "cloud_credential_error": AUTH_REQUIRED, "model_not_found": PROVIDER_UNAVAILABLE}
 USAGE_LIMIT = re.compile(r"hit your .{0,20}limit|out of usage credits|spend limit reached", re.I)
 OWN_LIMIT = "dte: the call or token limit of this project has been reached"        # said by broker.py, as a 403
+PLAN_LIMIT = "dte: the limit of the Claude plan is reached"                         # said by broker.py too, before extra usage could begin
 CONNECTION = re.compile(r"connection|network|timed? ?out|ECONN|fetch failed", re.I)
 
 
@@ -26,6 +27,8 @@ def classify(signal):
     error, text = signal.get("error"), str(signal.get("text", ""))
     if signal.get("status") in (403, None) and OWN_LIMIT in text:       # the hook gives no status
         return PROJECT_LIMIT                    # the account is fine: signing in again would not help
+    if signal.get("status") in (403, None) and PLAN_LIMIT in text:
+        return QUOTA_EXHAUSTED
     if error == "invalid_request" and LONG.search(text):
         return CONTEXT_EXHAUSTED                # a smaller or newer conversation would do
     if error == "rate_limit":

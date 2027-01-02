@@ -9,7 +9,8 @@
 | Going further | |
 |---|---|
 | [Command Center](guide/command-center.md) | screens, keys, where each figure comes from |
-| [Providers and team](guide/providers.md) | who works for each role, sign-ins, substitutes, what was tested |
+| [How your project is tested](guide/quality.md) | languages found by themselves, several at once, your own command |
+| [Providers and team](guide/providers.md) | who works for each role, subscriptions only, sign-ins, substitutes, what was tested |
 | [Architecture](guide/architecture.md) | the parts, who may write what, why two languages |
 | [Adaptive engineering](guide/adaptive.md) | model ladder, project memory, plan simulation, record audit |
 | [Security](../SECURITY.md) | what the sandbox covers and what it does not |

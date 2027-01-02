@@ -3,12 +3,15 @@
 | Area | State | Basis |
 |---|---|---|
 | 2.0 engine: plan, parallel work, gates, review, final decision | One real mission completed end to end with a small model (Haiku), two workers | recorded run, 2.0.0rc1 |
-| **3.1.0rc3, this version** | rc2 with a guided Command Center. Five first-time situations reach a first mission, or resume one, from the screen alone, with stand-in programs. **No real mission has run with it, and no person outside the project has tried it** | `tests/test_s37_guide.py`, recorded runs |
+| **3.1.0rc4, this version**: one small real mission | From an empty folder, through the Command Center, with a team chosen role by role: Claude Opus chose Python and decided, Claude Sonnet planned, Codex wrote the code and reviewed the correction. The first final decision was NO GO for a real defect (a file name that begins with `-`); a second task corrected it; `GO` after 5 minutes, **with nobody stepping in**, on subscriptions only. It ran before the corrections of the independent review, which have tests with simulated agents. One small mission does not qualify larger ones | recorded run |
+| Limits of the plans | Read for real: Claude from its answers, Codex from `codex app-server`, without using a model. **Reaching a limit, the substitute taking over and the pause until the renewal: simulated only** | `tests/test_s39_subscription.py`, `tests/test_failover.py` |
+| No extra charge | API keys, credits, fast mode and models billed apart are refused, and Claude stops at 98%. **No account was ever driven to its limit.** If extra usage is on in the Claude account, only turning it off there is a guarantee | `tests/test_s39_subscription.py` |
+| Languages | Python, Node (Vitest, Jest, Mocha), Go, Rust, Maven, Gradle, PHPUnit, Dart and Flutter: real tools, in the sandbox, without network, on small projects. Missions: Python (real); Python and Node (simulated) | `tests/test_s38_languages.py` |
+| 3.1.0rc3 | rc2 with a guided Command Center. Five first-time situations reach a first mission, or resume one, from the screen alone, with stand-in programs. No real mission ran with it | `tests/test_s37_guide.py`, recorded runs |
 | 3.1.0rc2 | rc1 with the faults found by its real mission fixed. No real mission ran with it | `tests/test_s36_home.py` |
 | 3.1.0rc1, one small real mission | In Python, through the Command Center: specification by Claude Opus, code by Codex, final decision by Claude Sonnet, `GO` in 7 minutes, US$ 0.49 of Claude counted by the broker. **Not by itself**: a cost cap cut the first final decision, and the operator changed the model. Not shown: Opus deciding, Sonnet as Principal Engineer or reviewer, a substitute taking over with real models | recorded run |
 | 3.1 flow | From an empty folder to a delivery candidate through the Command Center, in Python and in Node, and a provider replaced in the middle of a task: all with simulated agents | `tests/integration`, parts 1 to 8 |
-| Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried | `tests/test_s33_providers.py`, [Providers](providers.md) |
-| Go and Rust from an empty folder | The profiles are tested; the whole flow was not run in these languages | `tests/test_s32_setup.py` |
+| Antigravity, OpenCode, Kilo, Kimi | Stand-ins that speak the output their vendors document. **Never with a real model through DTE**; no sign-in was tried. What they say of their installation and login was seen for real | `tests/test_s33_providers.py`, [Providers](providers.md) |
 | 3.0.0rc10 | rc9 with one fix: the permission question that stopped it is refused instead of asked, shown by replaying the same command in the real Claude Code with a fake model. **No real mission has run with it** | `tests/test_s09r1_network.py`, recorded replay |
 | 3.0.0rc9 | Every answer that stopped an earlier mission was replayed with simulated agents, and through the real Claude Code with a fake model. **No real mission has finished with it.** In the one that ran, the form of the specification was corrected by itself and the code passed all 113 hidden tests, but the final decision stopped at a permission question of Claude Code and never came | recorded run, `tests/test_bench08_answers.py` |
 | 3.0.0rc8 on a benchmark task (Haiku) | **Did not finish.** The planner wrote its plan in the wrong form twice, and the mission stopped before any code. The new final decision and the reuse of test runs were tested only with simulated agents | recorded run, `tests/test_bench07_final_gate.py` |
@@ -20,15 +23,14 @@
 | Context percentage | Seen from real sessions. It is Claude Code's own figure, shown as reported; it does not equal tokens divided by the reported window | recorded run, `tests/test_s24_telemetry.py` |
 | Subscription limits | Seen from real responses, and shown only when reported. The header names are observed convention, not a documented contract | same |
 | A home directory that is a Git repository | Refused as a project, with its worktrees and submodules. **Not recognised** when a folder above your home is also mounted somewhere else and DTE is run through that other path | `tests/test_s36_home.py` |
-| Cost of other providers | **Not measured and not limited in US$.** `api_max_usd` covers Claude only. Output tokens can be capped as the provider's own session reports them | `tests/test_s33_providers.py` |
-| Limits of other providers | Codex: read from a file whose format is not promised, and seen only in recorded form. Others: not reported | `tests/test_s33_providers.py` |
+| Cost of other providers, with `subscription_only off` | **Not measured and not limited in US$.** `api_max_usd` covers Claude only. Output tokens can be capped as the provider's own session reports them | `tests/test_s33_providers.py` |
 | Model ladder and lesson recall | Rules tested; **benefit not measured** | `tests/test_s25_adaptive.py` |
 | Memory search | Lexical, not embeddings | |
 | Plan simulation | Ignores refusals, corrections, provider limits and memory; its predictions were not compared with later runs | |
 | Checks on another machine (`dte remote`) | Local throwaway `sshd` only. Agents are never distributed | |
 | GitHub: CI, pull requests, releases | CI runs on GitHub: unit tests, Rust checks, licences and advisories. The integration suite runs only on the maintainer's machine. `dte issue` and `dte release` opened issues and a pull request in a test repository; their merge, tag and release steps never ran | |
 | Platforms | Linux x86-64, one Fedora host | |
-| External security audit | None. Reviews by separate agent sessions: two before 3.1.0rc1, one before rc2, one in two passes before rc3; their findings are in the changes | |
+| External security audit | None. Reviews by separate agent sessions: two before 3.1.0rc1, one before rc2, one in two passes before rc3, one before rc4; their findings are in the changes | |
 
 **Herdr's first run.** The first time you open an agent's terminal, Herdr greets you and then offers to install integrations for every coding agent it finds.
 Leave that screen with Esc. Installing changes the settings of those agents in your home directory, and DTE refuses to start while the Claude one is
@@ -58,5 +60,4 @@ If DTE dies in the middle of such a recovery, one try may be counted twice. Whil
 **Time.** The project's own tests run for every new commit, and again without the change to show that new tests fail. A run that passed is not repeated on the same
 commit, so a test that fails only now and then may be seen once instead of twice. With a slow test suite, this is most of the wait.
 
-Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the token is lost on logout or reboot;
-cost is a list-price estimate from a table dated 2026-12-29.
+Design limits: one mission at a time; no network for agents, so dependencies must already be installed; the order of the roles' substitutes is yours, not learned.

@@ -107,24 +107,20 @@ def test_the_screen_shows_the_folder_before_trust_and_leaves_home_alone(home, tm
     s.until("Trust this repository", 20); time.sleep(1.5); s.send("\r")
     shown = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[^\x21-\x7e]", "", s.until("go back", 10).decode(errors="replace"))      # without moves, frames and wrapping
     assert str(new) in shown and "confined" in shown
-    s.send("y"); s.until("Which language", 20)
+    s.send("y"); s.until("Who should be on your team?", 20)
     assert policy.load(Project.open(new).state)["trusted"]["repo"] == str(new) and print_of(home) == before
 
 
 # ---- what the real acceptance of rc1 found
-def test_the_limit_is_offered_by_setup_and_names_whom_it_leaves_out(home):
+def test_an_older_limit_in_dollars_still_holds_and_can_only_be_removed(home):
     new = home / "code/new"
     dte(new, "new", str(new)); state = Project.open(new).state
-    team.save(state, {"DEVELOPERS": {"provider": "codex", "fallback": [{"provider": "claude"}]}})
-    chosen = (state / "team.json").read_bytes()
-    step = {s["id"]: s for s in setup.steps(new)[1]}["budget"]
-    assert step["state"] == "done" and "no limit" in step["detail"] and "codex" in step["detail"]
-    code, out = dte(new, *step["actions"][0]["args"], "0.50")
-    assert code == 0 and out.strip().split("\n")[-1].startswith("api_max_usd = 0.5: applies from the next")
-    seen = setup.state(new)
-    cost = {x["id"]: x["spending"] for x in seen["providers"]}
-    assert "stops at US$ 0.5" in cost["claude"] and all("not measured" in c for n, c in cost.items() if n != "claude")
-    assert (state / "team.json").read_bytes() == chosen                     # the limit, and looking, leave the team as it was
+    steps = lambda: {s["id"]: s for s in setup.steps(new)[1]}
+    assert "budget" not in steps() and "US$" not in json.dumps(setup.state(new)), "nothing about money in a new project"
+    policy.set_value(state, "api_max_usd", "0.50")
+    old = steps()["budget"]
+    assert old["state"] == "done" and "US$ 0.5" in old["detail"] and [a["args"][-1] for a in old["actions"]] == ["0"]
+    assert dte(new, *old["actions"][0]["args"])[0] == 0 and "budget" not in steps()
 
 
 def test_the_last_line_says_what_was_done(home):
@@ -218,8 +214,3 @@ def test_trust_in_a_terminal_shows_the_folder_and_asks(home, command):
         r = subprocess.run([sys.executable, "-P", "-m", "dte", *command], cwd=new, stdin=slave, capture_output=True, text=True, timeout=30, env={**os.environ, "PYTHONPATH": str(ROOT)})
         os.close(master); os.close(slave)
         assert str(new) in r.stdout and "Traceback" not in r.stderr and bool(policy.load(Project.open(new).state)["trusted"]) == trusted
-
-
-def test_an_enabled_provider_without_a_team_is_named_as_not_covered(home):
-    new = home / "code/new"; dte(new, "new", "."); dte(new, "provider", "enable", "codex")
-    assert "Not covered: codex" in {s["id"]: s for s in setup.steps(new)[1]}["budget"]["detail"]

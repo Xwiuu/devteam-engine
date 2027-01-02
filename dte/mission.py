@@ -5,7 +5,7 @@ import json, re, shutil, shlex, stat, subprocess, tarfile, tempfile, uuid
 from collections import Counter
 from pathlib import Path
 
-from . import answers, context, delivery, identity, memory, modes, preflight, prices, profiles, quality, release, research, review
+from . import answers, context, delivery, detect, identity, memory, modes, policy, preflight, prices, profiles, quality, release, research, review
 from .gitio import git, keep, GitError
 from .store import atomic, read_regular
 
@@ -82,7 +82,7 @@ def submit(p, store, text, kind="build", mode=""):
     (p.state / "missions" / mid).mkdir(parents=True)
     history = [*(current or {}).get("history", []), *([{k: current.get(k) for k in ("id", "text", "phase", "why")}]
                                                       if current else [])]
-    m = {"id": mid, "kind": kind, "text": text, "phase": "SPEC", "why": "", "asked_mode": mode, "base": git(p.repo, "rev-parse", "HEAD"),
+    m = {"id": mid, "kind": kind, "text": text, "phase": "SPEC", "why": "", **({} if profiles.load(p.state) else {"undecided": True}), "asked_mode": mode, "base": git(p.repo, "rev-parse", "HEAD"),
          "branch": git(p.repo, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip(),
          "answers": [], "tasks": [], "history": history[-10:]}
     save(p.state, m)
@@ -217,11 +217,13 @@ def _retire(ctl, unit):
 def _foundation(ctl, m, profile):
     """Why this project still has no tests to pass, or "". Certain only when no committed file looks like one, the test command itself
     counts none, and nothing that is there fails to build: a suite that is broken, or a tool that is missing, is not an empty project."""
+    if not profile:
+        return "nothing built yet"
     files = git(ctl.p.repo, "ls-tree", "-r", "--name-only", m["base"]).split("\n")
     if not profile.get("test") or not profiles.untested(profile, files):
         return ""
     package = git(ctl.p.repo, "show", f"{m['base']}:package.json") if "package.json" in files else ""
-    if other := profiles.unclaimed(profile, files, package):
+    if other := "" if profile.get("auto") else profiles.unclaimed(profile, files, package):
         raise release.Refused(f"{other}, which `{profile['test']}` does not run: set the command that runs them, in Setup or with `dte setup tests`")
     if why := profiles.missing_tool(profile["name"]):
         raise release.Refused(f"{why}: it is needed to test this project")
@@ -411,7 +413,7 @@ def _fits(output, prompt):
 
 def _ask(ctl, m, unit, output, session, resume=False):
     native = _native(ctl, m, session)
-    form = {"schema": answers.schema(m["phase"], research.applies(m), _solo(m), bool(m.get("replan")), native=True)} if native else {}
+    form = {"schema": answers.schema(m["phase"], research.applies(m), _solo(m), bool(m.get("replan")), native=True, stacks=detect.NEW if m.get("undecided") else ())} if native else {}
     argv = ctl.seated(session).reviewer(session, _fits(output, _prompt(ctl, m, unit, output, native)), **({"resume": resume} if resume else {}), **form)
     argv = ctl.wrap(argv, [output.parent])
     ctl.launch(unit, "top", ["sh", "-c", SAVED, str(_said_file(ctl, m, session)), session, *argv] if native else argv, ctl.p.repo, session)
@@ -446,7 +448,13 @@ def _prompt(ctl, m, unit, output, native=False):
                "Use `questions` ONLY for a genuine product decision that the mission and the code do not settle; "
                "otherwise leave it empty and decide yourself. Do not plan tasks and do not write code. Every acceptance "
                "item must be checkable here: no network, nothing can be installed, only the standard library and the "
-               f"project's own test command, {'which has no test to run yet' if m.get('foundation') else 'which already passes'}: {profiles.load(ctl.p.state).get('test', '')}")
+               + ("test command of the stack you choose, which has no test to run yet" if m.get("undecided") else
+                  f"project's own test command, {'which has no test to run yet' if m.get('foundation') else 'which already passes'}: {profiles.load(ctl.p.state).get('test', '')}"))
+        if m.get("undecided"):
+            ask += ("\nTHIS PROJECT IS EMPTY, AND NOBODY CHOSE ITS LANGUAGE: you decide the architecture and the language, from what the mission needs. "
+                    + ("" if native else 'Add "stack": one of the names below, and "stack_why": one sentence. ')
+                    + "Ask in `questions` only when the mission leaves a choice that changes the product for its owner, such as web or mobile; never ask which language they like. "
+                    "When the mission itself names a technology, that is the one, even if it is not possible here: the owner is then told what to install.\n" + detect.choices())
         if m.get("foundation") and not research.applies(m):
             ask += _founding(ctl)
         if research.applies(m):
@@ -511,8 +519,9 @@ def _prompt(ctl, m, unit, output, native=False):
 
 def _founding(ctl):
     profile = profiles.load(ctl.p.state)
-    return (f"\nTHIS PROJECT HAS NO TESTS YET ({profile['name']}; tests are files like {', '.join(profile.get('tests', []))}). The first task builds the smallest part "
-            "that works, with the build files it needs and the first real tests of it: it is the only task without deps, it has "
+    which = f"{profile['name']}; tests are files like {', '.join(profile.get('tests', []))}" if profile else "its stack is what you choose"
+    return (f"\nTHIS PROJECT HAS NO TESTS YET ({which}). The first task builds the smallest part "
+            "that works, with the build files it needs, a .gitignore for what building leaves behind, and the first real tests of it: it is the only task without deps, it has "
             '"tdd": {"required": true}, and every other task depends on it, directly or not. Tests that would pass without the code are refused.')
 
 
@@ -720,6 +729,8 @@ def _specified(ctl, m, reply):
     if questions := _strings(reply.get("questions", []), "questions", required=False):
         m["questions"] = questions
         return _enter(m, "WAITING_OWNER", "the CTO needs a product decision: `dte answer`")
+    if m.get("undecided") and not _stack(ctl, m, reply):
+        return
     m["spec"] = {"objective": str(reply["objective"])[:2000],
                  **{k: _strings(reply.get(k), k) for k in ("requirements", "acceptance")},
                  "risks": _strings(reply.get("risks", []), "risks", required=False)}
@@ -730,6 +741,22 @@ def _specified(ctl, m, reply):
     if not research.applies(m) and _alone(ctl, m, reply.get("tasks")):
         return
     _handoff(ctl, m, "CTO", "PRINCIPAL_ENGINEER", "SPECIFIED", following="plan the tasks")
+
+
+def _stack(ctl, m, reply):
+    """The language the CTO chose for an empty project becomes its quality profile: real commands, before anybody writes a line."""
+    kind = reply.get("stack")
+    if kind not in detect.NEW:
+        raise ValueError(f"`stack` says what this empty project will be made with: one of {', '.join(detect.NEW)}")
+    why = quality.printable(" ".join(str(reply.get("stack_why") or "").split()))[:300]
+    if lacks := detect.available(kind):
+        _block(ctl, m, f"the CTO chose {detect.NAMES[kind]} ({why or 'no reason given'}), and this computer cannot test it yet: {lacks}. Install it and resume, or start again with a mission that names another one")
+        return False
+    profiles.save(ctl.p.state, detect.decided(kind))
+    m.pop("undecided")
+    m["stack"] = {"kind": kind, "name": detect.NAMES[kind], "why": why}
+    ctl.store.event("project", "stack", f"{m['id']}: {detect.NAMES[kind]}: {why}"[:300])
+    return True
 
 
 def _alone(ctl, m, tasks):
@@ -1034,6 +1061,7 @@ def report(p, tasks):
         return "no mission yet: `dte run \"what you want\"`"
     lines = [f"{'research ' if research.applies(m) else ''}mission {m['id']} [{m['phase']}] on {m['branch']}: {m['text'][:200]}"]
     lines += [f"  mode: {m['mode']} (up to {modes.WORKERS[m['mode']]} workers): {m['mode_why']}"] if m.get("mode") else []
+    lines += [f"  stack: {m['stack']['name']}, chosen by the CTO: {m['stack']['why']}"] if m.get("stack") else []
     lines += [f"  foundation: {m['foundation']}; the first task brings the tests"] if m.get("foundation") else []
     lines += [f"  why: {m['why']}"] if m["why"] else []
     lines += [f"  question: {q}" for q in m.get("questions", [])]
@@ -1052,5 +1080,5 @@ def report(p, tasks):
                   for f in m["decision"].get("findings", [])]
     lines += research.report(m) if research.applies(m) else []
     if used := read_regular(p.state / "api-usage.json"):
-        lines.append(f"  spent by this project so far: {prices.describe(json.loads(used))}")
+        lines.append(f"  used by Claude in this project so far: {prices.describe(json.loads(used), policy.load(p.state)['api_max_usd'] > 0)}")
     return "\n".join(lines)

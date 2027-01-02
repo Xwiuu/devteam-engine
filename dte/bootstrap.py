@@ -3,7 +3,7 @@ works: a project without tests is recorded as such, and its first mission has to
 import json, os, re, subprocess
 from pathlib import Path
 
-from . import profiles, quality
+from . import detect, profiles, quality
 from .gitio import git, inherited, GitError
 from .project import holds_home, home_repository
 
@@ -97,11 +97,12 @@ def first_commit(root, language="", include=False):
     return True
 
 
-def language(repo):
+def found(repo):
+    """What the committed files say of how this project is built and tested (detect.py)."""
     try:
-        return profiles.detect(git(repo, "ls-files").split("\n"))
+        return detect.look(repo, git(repo, "ls-files").split("\n"))
     except GitError:
-        return ""
+        return detect.look(repo, [])
 
 
 def custom(name, test, tests):
